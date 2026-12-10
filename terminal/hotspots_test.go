@@ -184,3 +184,22 @@ func TestInvalidShortcutDoesNotActivateRememberedCommand(t *testing.T) {
 		}
 	}
 }
+
+// An underlay, such as a Kitty backdrop, follows every clear and precedes the
+// artwork, but never takes part in rasterizing hotspot artwork.
+func TestSelectionUnderlayPrecedesHotspotArtwork(t *testing.T) {
+	const underlay = "\x1b[1;1H\x1b_Ga=p,i=70000,p=1,c=80,r=25,C=1,q=2\x1b\\"
+	c, out := selector(t, "\x0c\r", 25)
+	o := hotspotOptions(t)
+	o.Underlay = underlay
+	if r, err := c.Select(context.Background(), o, nil); err != nil || r.Key != "A" {
+		t.Fatal(r, err)
+	}
+	text := out.String()
+	if strings.Count(text, underlay) != 2 {
+		t.Fatalf("underlay written %d times, want once per full redraw", strings.Count(text, underlay))
+	}
+	if strings.Index(text, underlay) > strings.Index(text, "ALPHA ART") {
+		t.Fatal("underlay was written after the artwork")
+	}
+}
