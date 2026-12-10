@@ -202,4 +202,9 @@ func TestSelectionUnderlayPrecedesHotspotArtwork(t *testing.T) {
 	if strings.Index(text, underlay) > strings.Index(text, "ALPHA ART") {
 		t.Fatal("underlay was written after the artwork")
 	}
+	// Kitty and Ghostty delete unplaced images on ED 2, so an underlay
+	// screen must clear with ED 0 instead.
+	if strings.Contains(text, "\x1b[2J") || !strings.Contains(text, underlayClear+"\x1b[?1003h") {
+		t.Fatalf("underlay screen cleared with ED 2: %q", text[:min(len(text), 120)])
+	}
 }

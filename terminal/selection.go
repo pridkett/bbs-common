@@ -73,7 +73,9 @@ type SelectionOptions struct {
 	ArtworkImage          func() (SelectionImage, error) // Optional image, resolved after each full artwork redraw.
 	// Underlay is written after the screen is cleared on every full redraw,
 	// before artwork and choices: for example a Kitty image placed under the
-	// text. It is never rasterized for hotspot hit testing.
+	// text. It is never rasterized for hotspot hit testing. With an underlay
+	// the screen is cleared with ED 0 rather than ED 2, so terminals keep
+	// images uploaded for it (see underlayClear).
 	Underlay string
 	Layout   *SelectionLayout
 	Hotspots *HotspotMap
@@ -155,6 +157,10 @@ func validHotkeys(keys string) bool {
 
 // Select owns the terminal while an ANSI lightbar is active. The result keeps
 // the highlighted key even on Escape so each caller can resume its own stack.
+// underlayClear resets attributes, homes the cursor and erases to the end of
+// the screen without the image deletion a full clear causes.
+const underlayClear = "\x1b[0m\x1b[H\x1b[J"
+
 func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan Notification) (result SelectionResult, err error) {
 	c.refreshProfile()
 	if _, err = NewProfile(c.Profile.Cols, c.Profile.Rows); err != nil {
@@ -379,6 +385,13 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 		clearScreen := Clear
 		if artworkScreen == nil && strings.Contains(o.Artwork, "\x1b[2J") {
 			clearScreen = "\x1b[H"
+		}
+		if o.Underlay != "" && !c.NoANSI {
+			// A full clear (ED 2) makes Kitty and Ghostty delete every image
+			// that is not placed at that moment, including an underlay image
+			// uploaded just before. Erasing from home to the end (ED 0)
+			// clears the same cells and keeps stored images.
+			clearScreen = underlayClear
 		}
 		if err := write(clearScreen + enableMouse + "\x1b[?25l"); err != nil {
 			return err
