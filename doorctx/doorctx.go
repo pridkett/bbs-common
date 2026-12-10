@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/pridkett/bbs-common/kitty"
 	"github.com/pridkett/bbs-common/tap"
 )
 
@@ -56,6 +57,9 @@ type Context struct {
 	// KittyGraphics is set when the host verified Kitty graphics support and
 	// the caller allows images. A door must not send images otherwise.
 	KittyGraphics bool `json:"kitty_graphics,omitempty"`
+	// KittyFrames lists the Kitty frame features the host verified with
+	// kitty.Probe.DetectFrames. It only applies while KittyGraphics is set.
+	KittyFrames kitty.FrameCapabilities `json:"kitty_frames,omitzero"`
 	// BaudRate is the caller's simulated modem speed in bps; 0 is unlimited.
 	BaudRate int             `json:"baud_rate,omitempty"`
 	Audio    *tap.Capability `json:"audio,omitempty"`
@@ -129,6 +133,9 @@ func Load() (Context, error) {
 	}
 	if enabled, ok := os.LookupEnv(EnvKittyGraphics); ok {
 		c.KittyGraphics = enabled == "1"
+	}
+	if !c.KittyGraphics {
+		c.KittyFrames = kitty.FrameCapabilities{}
 	}
 	return c, nil
 }
