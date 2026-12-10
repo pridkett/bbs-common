@@ -3,6 +3,7 @@ package kitty
 import (
 	"context"
 	"io"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -13,7 +14,9 @@ const probeID = 31
 
 var (
 	kittyQuery = Query(probeID) + "\x1b[c"
-	kittyReply = "\x1b_Gi=31;"
+	// kittyReply starts every reply to the probe's image. Replies to frame
+	// and animation commands add keys such as ",r=1" before the ";".
+	kittyReply = "\x1b_Gi=31"
 )
 
 const primaryDA = "\x1b[?"
@@ -34,6 +37,7 @@ type Probe struct {
 type kittyAttempt struct {
 	deadline time.Time
 	replies  chan bool
+	answered chan struct{} // closed by the Device Attributes reply
 }
 
 // Input filters in until ctx ends. Read keystrokes from the returned channel
@@ -50,26 +54,86 @@ func Input(ctx context.Context, in <-chan byte) (<-chan byte, *Probe) {
 // terminal ignored the graphics query. When out is a ContextWriter, the query
 // write is cancelled with ctx.
 func (p *Probe) Detect(ctx context.Context, out io.Writer) (bool, error) {
+	return p.ask(ctx, out, kittyQuery)
+}
+
+// FrameCapabilities reports Kitty features beyond placing images, verified by
+// DetectFrames. Callers keep their portable path when a field is false.
+type FrameCapabilities struct {
+	// Edit is set when the terminal edits stored frames (a=f with r=) and
+	// copies rectangles between them (a=c), repainting visible placements.
+	Edit bool `json:"edit,omitempty"`
+	// Animate is set when the terminal also plays frames itself (a=a).
+	Animate bool `json:"animate,omitempty"`
+}
+
+// DetectFrames asks a terminal that passed Detect whether it edits and
+// animates stored images. It edits a one-pixel probe image in place, then
+// stops its animation, and frees the image. Each step waits up to a second.
+func (p *Probe) DetectFrames(ctx context.Context, out io.Writer) (FrameCapabilities, error) {
+	var caps FrameCapabilities
+	id := strconv.Itoa(probeID)
+	upload := "\x1b_Ga=t,i=" + id + ",s=1,v=1,f=24,t=d,q=2;AAAA\x1b\\"
+	edit := "\x1b_Ga=f,i=" + id + ",r=1,x=0,y=0,s=1,v=1,f=24,X=1;AAAA\x1b\\"
+	stop := "\x1b_Ga=a,i=" + id + ",s=1\x1b\\"
+	free := Delete(probeID, "I", 0)
+	var err error
+	if caps.Edit, err = p.ask(ctx, out, upload+edit+"\x1b[c"); err != nil || !caps.Edit {
+		_, _ = writeContext(ctx, out, []byte(free))
+		return FrameCapabilities{}, err
+	}
+	caps.Animate, err = p.ask(ctx, out, stop+free+"\x1b[c")
+	return caps, err
+}
+
+// ask writes query, which must end with a primary Device Attributes request,
+// and reports whether the probe image's reply was OK. It returns once the
+// terminal has answered both, so a late Device Attributes reply cannot end
+// the next check.
+func (p *Probe) ask(ctx context.Context, out io.Writer, query string) (bool, error) {
 	check, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	end, _ := check.Deadline()
-	attempt := &kittyAttempt{deadline: end, replies: make(chan bool, 1)}
+	attempt := &kittyAttempt{deadline: end, replies: make(chan bool, 1), answered: make(chan struct{})}
 	p.attempt.Store(attempt)
-	n, err := writeContext(check, out, []byte(kittyQuery))
+	n, err := writeContext(check, out, []byte(query))
 	if err != nil {
 		return false, err
 	}
-	if n != len(kittyQuery) {
+	if n != len(query) {
 		return false, io.ErrShortWrite
 	}
 	select {
 	case supported := <-attempt.replies:
+		if supported {
+			// Terminals answer in order, so Device Attributes follows.
+			select {
+			case <-attempt.answered:
+			case <-p.done:
+			case <-check.Done():
+			}
+		}
 		return supported, nil
 	case <-p.done:
 		return false, io.EOF
 	case <-check.Done():
 		return false, ctx.Err()
 	}
+}
+
+// probeReply reports whether seq can still be, or is, a reply about the probe
+// image: the prefix, then "," or ";" so that IDs such as 310 stay keystrokes.
+func probeReply(seq string) bool {
+	if len(seq) <= len(kittyReply) {
+		return strings.HasPrefix(kittyReply, seq)
+	}
+	return strings.HasPrefix(seq, kittyReply) && (seq[len(kittyReply)] == ';' || seq[len(kittyReply)] == ',')
+}
+
+// replyOK reports whether a complete reply, ending in ESC \, accepted the command.
+func replyOK(seq string) bool {
+	_, status, found := strings.Cut(strings.TrimSuffix(seq, "\x1b\\"), ";")
+	return found && status == "OK"
 }
 
 func (p *Probe) filter(ctx context.Context, in <-chan byte, keys chan<- byte) {
@@ -114,20 +178,20 @@ func (p *Probe) filter(ctx context.Context, in <-chan byte, keys chan<- byte) {
 		case <-escapeDelay:
 			// Replay a lone Escape or ambiguous prefix. A truncated probe
 			// reply can be discarded once its reserved ID is complete.
-			if !strings.HasPrefix(string(seq), kittyReply) && !send(seq) {
+			if !isProbeReply(seq) && !send(seq) {
 				return
 			}
 			reset()
 		case b, ok := <-in:
 			if !ok {
-				if !strings.HasPrefix(string(seq), kittyReply) {
+				if !isProbeReply(seq) {
 					send(seq)
 				}
 				return
 			}
 			// Two consecutive Escapes can be a typed Escape immediately
 			// followed by a terminal reply. Keep the second as a prefix.
-			if b == 27 && len(seq) > 0 && !strings.HasPrefix(string(seq), kittyReply) {
+			if b == 27 && len(seq) > 0 && !isProbeReply(seq) {
 				if !send(seq) {
 					return
 				}
@@ -152,14 +216,14 @@ func (p *Probe) filter(ctx context.Context, in <-chan byte, keys chan<- byte) {
 			s := string(seq)
 			awaitingDA := attempt != nil && daSeen != attempt && time.Now().Before(attempt.deadline)
 			switch {
-			case strings.HasPrefix(s, kittyReply):
-				if len(seq) == len(kittyReply) {
+			case len(seq) > len(kittyReply) && probeReply(s):
+				if len(seq) == len(kittyReply)+1 {
 					timer.Reset(time.Second)
 					escapeDelay = timer.C
 				}
 				if strings.HasSuffix(s, "\x1b\\") {
 					if attempt != nil && time.Now().Before(attempt.deadline) {
-						reply(attempt, s == kittyReply+"OK\x1b\\")
+						reply(attempt, replyOK(s))
 					}
 					reset()
 				} else if len(seq) > 256 {
@@ -169,6 +233,7 @@ func (p *Probe) filter(ctx context.Context, in <-chan byte, keys chan<- byte) {
 				if b == 'c' && len(s) > len(primaryDA) {
 					daSeen = attempt
 					reply(attempt, false)
+					close(attempt.answered)
 					reset()
 				} else if b != '?' && b != ';' && (b < '0' || b > '9') || len(seq) > 64 {
 					if !send(seq) {
@@ -176,7 +241,7 @@ func (p *Probe) filter(ctx context.Context, in <-chan byte, keys chan<- byte) {
 					}
 					reset()
 				}
-			case strings.HasPrefix(kittyReply, s), awaitingDA && strings.HasPrefix(primaryDA, s):
+			case probeReply(s), awaitingDA && strings.HasPrefix(primaryDA, s):
 				// The sequence could still be a probe reply.
 			default:
 				if !send(seq) {
@@ -186,6 +251,12 @@ func (p *Probe) filter(ctx context.Context, in <-chan byte, keys chan<- byte) {
 			}
 		}
 	}
+}
+
+// isProbeReply reports whether a held sequence belongs to a probe reply, so a
+// truncated one is discarded instead of replayed as keystrokes.
+func isProbeReply(seq []byte) bool {
+	return len(seq) > len(kittyReply) && probeReply(string(seq))
 }
 
 func writeContext(ctx context.Context, out io.Writer, b []byte) (int, error) {

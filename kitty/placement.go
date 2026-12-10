@@ -3,6 +3,7 @@ package kitty
 import (
 	"fmt"
 	"hash/fnv"
+	"image"
 	"strconv"
 	"strings"
 )
@@ -47,6 +48,13 @@ type Placement struct {
 	Row, Col    int
 	Cols, Rows  int
 	Z           int32
+	// Source shows only this rectangle of the image, in image pixels. An
+	// empty rectangle shows the whole image. One uploaded sheet can then
+	// serve many sprites; see Sheet.
+	Source image.Rectangle
+	// Offset shifts the image right and down inside its first cell, in
+	// pixels. Each coordinate must be smaller than a cell.
+	Offset image.Point
 }
 
 // String moves the cursor to the placement's cell and displays the image
@@ -74,6 +82,16 @@ func (p Placement) options(fields ...string) []string {
 	}
 	if p.Z != 0 {
 		fields = append(fields, "z="+strconv.FormatInt(int64(p.Z), 10))
+	}
+	if !p.Source.Empty() {
+		fields = append(fields, "x="+strconv.Itoa(p.Source.Min.X), "y="+strconv.Itoa(p.Source.Min.Y),
+			"w="+strconv.Itoa(p.Source.Dx()), "h="+strconv.Itoa(p.Source.Dy()))
+	}
+	if p.Offset.X > 0 {
+		fields = append(fields, "X="+strconv.Itoa(p.Offset.X))
+	}
+	if p.Offset.Y > 0 {
+		fields = append(fields, "Y="+strconv.Itoa(p.Offset.Y))
 	}
 	return fields
 }
@@ -115,4 +133,28 @@ func (b *Bank) Reset() string {
 	}
 	b.sent = nil
 	return out.String()
+}
+
+// Sheet is an uploaded image of equal tiles in rows of Columns, such as a
+// sprite sheet. It is uploaded once and each tile is shown by placing a
+// source rectangle, which every Kitty client supports.
+type Sheet struct {
+	ImageID uint32
+	Tile    image.Point // tile size in pixels
+	Columns int
+}
+
+// TileBounds is tile n's rectangle in the sheet, counting from 0 in rows.
+func (s Sheet) TileBounds(n int) image.Rectangle {
+	columns := max(1, s.Columns)
+	origin := image.Pt(n%columns*s.Tile.X, n/columns*s.Tile.Y)
+	return image.Rectangle{Min: origin, Max: origin.Add(s.Tile)}
+}
+
+// Place shows tile n at where, which supplies the cell rectangle, placement
+// ID and z-index. Placements of one sheet need distinct placement IDs to be
+// on screen together.
+func (s Sheet) Place(n int, where Placement) Placement {
+	where.ImageID, where.Source = s.ImageID, s.TileBounds(n)
+	return where
 }
