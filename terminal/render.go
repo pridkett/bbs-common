@@ -17,13 +17,42 @@ const Clear = ansi.Clear
 type Profile struct {
 	Cols int `json:"cols"`
 	Rows int `json:"rows"`
+	// CellWidth and CellHeight are the client's character cell in pixels
+	// when it reported one (for example in an SSH pty-req); zero means
+	// unknown. A cell size stays valid when the grid is resized or a door
+	// forces its own dimensions.
+	CellWidth  int `json:"cell_width,omitempty"`
+	CellHeight int `json:"cell_height,omitempty"`
+}
+
+// PixelSize is the window's size in pixels for this grid, or zeros when the
+// client reported no cell size. It suits the X and Y of a PTY's winsize.
+func (p Profile) PixelSize() (width, height int) {
+	if p.CellWidth <= 0 || p.CellHeight <= 0 || p.Cols <= 0 || p.Rows <= 0 {
+		return 0, 0
+	}
+	return min(p.Cols*p.CellWidth, 65535), min(p.Rows*p.CellHeight, 65535)
+}
+
+// CellSize derives a cell size from a window's pixel size and the grid it
+// was measured with. It returns zeros when either is missing or the result
+// is implausible (outside 2 to 255 pixels on an axis).
+func CellSize(cols, rows, width, height int) (cellWidth, cellHeight int) {
+	if cols <= 0 || rows <= 0 || width <= 0 || height <= 0 {
+		return 0, 0
+	}
+	cellWidth, cellHeight = width/cols, height/rows
+	if cellWidth < 2 || cellHeight < 2 || cellWidth > 255 || cellHeight > 255 {
+		return 0, 0
+	}
+	return cellWidth, cellHeight
 }
 
 func NewProfile(cols, rows int) (Profile, error) {
 	if cols < 40 || cols > 240 || rows < 20 || rows > 100 {
 		return Profile{}, fmt.Errorf("terminal dimensions must be 40–240 columns and 20–100 rows")
 	}
-	return Profile{cols, rows}, nil
+	return Profile{Cols: cols, Rows: rows}, nil
 }
 
 type RenderContext struct {
@@ -162,7 +191,7 @@ func mciScreenCode(source, key string, p Profile) (string, int) {
 		x := int(source[3]-'0')*10 + int(source[4]-'0')
 		y := int(source[6]-'0')*10 + int(source[7]-'0')
 		if _, e := NewProfile(p.Cols, p.Rows); e != nil {
-			p = Profile{80, 25}
+			p = Profile{Cols: 80, Rows: 25}
 		}
 		if x > p.Cols {
 			x = 0

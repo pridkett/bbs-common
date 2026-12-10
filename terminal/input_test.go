@@ -12,7 +12,7 @@ import (
 
 func TestLineEditingAndCRLF(t *testing.T) {
 	var out bytes.Buffer
-	c := Console{In: Pump(context.Background(), strings.NewReader("ac\x1b[Db\x1b[F\x7fC\r\nnext\r")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(context.Background(), strings.NewReader("ac\x1b[Db\x1b[F\x7fC\r\nnext\r")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	line, err := c.Line(context.Background(), "> ", 40, false, nil)
 	if err != nil || line != "abC" {
 		t.Fatalf("edited line %q %v", line, err)
@@ -36,7 +36,7 @@ func TestConsoleNoColorStripsSGRButPreservesLayoutControls(t *testing.T) {
 
 func TestConsoleNoANSIStripsControlsAndUsesPlainLineEditing(t *testing.T) {
 	var out bytes.Buffer
-	c := Console{In: Pump(context.Background(), strings.NewReader("abc\x7fd\r\nnext\r")), Out: &out, Profile: Profile{80, 25}, NoANSI: true}
+	c := Console{In: Pump(context.Background(), strings.NewReader("abc\x7fd\r\nnext\r")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}, NoANSI: true}
 	if err := c.Write("\x1b[2J\x1b[31mready\x1b[0m"); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestSecretAndNotificationRedraw(t *testing.T) {
 	alerts := make(chan Notification, 1)
 	alerts <- TextNotification("Alice > hello")
 	close(alerts)
-	c := Console{In: Pump(context.Background(), strings.NewReader("secret value\r")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(context.Background(), strings.NewReader("secret value\r")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	line, err := c.Line(context.Background(), "Password: ", 128, true, alerts)
 	if err != nil || line != "secret value" {
 		t.Fatal(line, err)
@@ -68,7 +68,7 @@ func TestSecretAndNotificationRedraw(t *testing.T) {
 }
 func TestLineCancellationAndBounds(t *testing.T) {
 	var out bytes.Buffer
-	c := Console{In: Pump(context.Background(), strings.NewReader("abcdef\r\x03")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(context.Background(), strings.NewReader("abcdef\r\x03")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	line, err := c.Line(context.Background(), "> ", 3, false, nil)
 	if err != nil || line != "abc" {
 		t.Fatal(line, err)
@@ -80,7 +80,7 @@ func TestLineCancellationAndBounds(t *testing.T) {
 
 func TestPromptNewlineIsNotRepeatedOnRedraw(t *testing.T) {
 	var out bytes.Buffer
-	c := Console{In: Pump(context.Background(), strings.NewReader("abc\r")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(context.Background(), strings.NewReader("abc\r")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	if _, err := c.Line(context.Background(), "\r\nYour choice: ", 20, false, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestPromptNewlineIsNotRepeatedOnRedraw(t *testing.T) {
 
 func TestInvalidUTF8DoesNotConsumeSubmitOrFollowingInput(t *testing.T) {
 	var out bytes.Buffer
-	c := Console{In: Pump(context.Background(), strings.NewReader("\xc2\rx\r")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(context.Background(), strings.NewReader("\xc2\rx\r")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	first, err := c.Line(context.Background(), "> ", 20, false, nil)
 	if err != nil || first != "" {
 		t.Fatalf("first line %q %v", first, err)
@@ -104,7 +104,7 @@ func TestInvalidUTF8DoesNotConsumeSubmitOrFollowingInput(t *testing.T) {
 
 func TestHotkeyIgnoresNavigationAndNeedsNoEnter(t *testing.T) {
 	var out bytes.Buffer
-	c := Console{In: Pump(context.Background(), strings.NewReader("\r\nx\x1b[Dmnext\r")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(context.Background(), strings.NewReader("\r\nx\x1b[Dmnext\r")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	key, err := c.Hotkey(context.Background(), "Choice: ", "MG", nil)
 	if err != nil || key != "M" {
 		t.Fatalf("hotkey %q %v", key, err)
@@ -117,7 +117,7 @@ func TestHotkeyIgnoresNavigationAndNeedsNoEnter(t *testing.T) {
 
 func TestHotkeyHonorsCancellationAndCRLFFromPreviousLine(t *testing.T) {
 	var out bytes.Buffer
-	c := Console{In: Pump(context.Background(), strings.NewReader("login\r\ng\x03")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(context.Background(), strings.NewReader("login\r\ng\x03")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	if _, err := c.Line(context.Background(), "Alias: ", 20, false, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestHotkeyHonorsCancellationAndCRLFFromPreviousLine(t *testing.T) {
 
 func TestEscapePreservesFollowingNonSequenceKey(t *testing.T) {
 	var out bytes.Buffer
-	c := Console{In: Pump(context.Background(), strings.NewReader("\x1bW")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(context.Background(), strings.NewReader("\x1bW")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	if _, err := c.Hotkey(context.Background(), "Choice: ", "W", nil); !errors.Is(err, ErrCancelled) {
 		t.Fatalf("escape should cancel: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestMaximumBodyLineHasBoundedRedrawOutput(t *testing.T) {
 	defer cancel()
 	value := strings.Repeat("x", 16384)
 	var out bytes.Buffer
-	c := Console{In: Pump(ctx, strings.NewReader(value+"\r")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(ctx, strings.NewReader(value+"\r")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	got, e := c.Line(ctx, "> ", 16384, false, nil)
 	if e != nil || got != value {
 		t.Fatalf("maximum line length=%d err=%v", len(got), e)
@@ -157,7 +157,7 @@ func TestMaximumBodyLineHasBoundedRedrawOutput(t *testing.T) {
 func TestWideAndCombiningInputStaysWithinViewport(t *testing.T) {
 	value := strings.Repeat("界e\u0301", 100)
 	var out bytes.Buffer
-	c := Console{In: Pump(context.Background(), strings.NewReader(value+"\x1b[H\x1b[C\x1b[F\r")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(context.Background(), strings.NewReader(value+"\x1b[H\x1b[C\x1b[F\r")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	got, e := c.Line(context.Background(), "> ", 4096, false, nil)
 	if e != nil || got != value {
 		t.Fatal("wide input changed", e)
@@ -173,12 +173,12 @@ func TestWideAndCombiningInputStaysWithinViewport(t *testing.T) {
 
 func TestEditorOverflowIsReportedWithoutChangingOrdinaryFieldBounds(t *testing.T) {
 	var out bytes.Buffer
-	c := Console{In: Pump(context.Background(), strings.NewReader("abcdef\r")), Out: &out, Profile: Profile{80, 25}}
+	c := Console{In: Pump(context.Background(), strings.NewReader("abcdef\r")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	got, e := c.EditLine(context.Background(), "> ", "", 3, nil)
 	if got != "abc" || !errors.Is(e, ErrInputLimit) {
 		t.Fatalf("overflow was silent: %q %v", got, e)
 	}
-	c = Console{In: Pump(context.Background(), strings.NewReader("界a\x1b[D\x1b[3~b\r")), Out: &out, Profile: Profile{80, 25}}
+	c = Console{In: Pump(context.Background(), strings.NewReader("界a\x1b[D\x1b[3~b\r")), Out: &out, Profile: Profile{Cols: 80, Rows: 25}}
 	got, e = c.EditLine(context.Background(), "> ", "", 4, nil)
 	if got != "界b" || e != nil {
 		t.Fatalf("byte count after delete: %q %v", got, e)
@@ -231,7 +231,7 @@ func TestFilteredNotificationsPreserveInputAndSelection(t *testing.T) {
 					in <- '\r'
 				}
 				return n, err
-			}), Profile: Profile{80, 25}}
+			}), Profile: Profile{Cols: 80, Rows: 25}}
 			if mode == "line" {
 				line, err := c.EditLine(context.Background(), "> ", "hel", 400, alerts)
 				if err != nil || line != "hello" {
