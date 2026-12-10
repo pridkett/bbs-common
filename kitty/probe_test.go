@@ -13,9 +13,9 @@ func TestKittyProbePreservesKeysAndFiltersReplies(t *testing.T) {
 		name, response string
 		want, late     bool
 	}{
-		{"supported", kittyReply + "OK\x1b\\\x1b[?1;2c", true, false},
+		{"supported", kittyReply + ";OK\x1b\\\x1b[?1;2c", true, false},
 		{"DA only", "\x1b[?62;22c", false, true},
-		{"query rejected", kittyReply + "EINVAL:bad format\x1b\\\x1b[?1;2c", false, false},
+		{"query rejected", kittyReply + ";EINVAL:bad format\x1b\\\x1b[?1;2c", false, false},
 		{"no reply", "", false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -48,7 +48,7 @@ func TestKittyProbePreservesKeysAndFiltersReplies(t *testing.T) {
 				t.Fatalf("support = %t, want %t", got, tt.want)
 			}
 			if tt.late {
-				if _, err := io.WriteString(client, kittyReply+"OK\x1b\\"); err != nil {
+				if _, err := io.WriteString(client, kittyReply+";OK\x1b\\"); err != nil {
 					t.Fatal(err)
 				}
 			}

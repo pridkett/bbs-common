@@ -49,12 +49,30 @@ type framePatch struct {
 // Frame owns a raster and its Kitty placements on one connection. Use it on
 // the connection's output goroutine and close it before leaving the screen.
 type Frame struct {
+	// EditInPlace rewrites changed rectangles inside the uploaded image
+	// (EditFrame) instead of stacking patch images over it. Set it only
+	// when Probe.DetectFrames reports Edit. Edits need no 1:1 pixel
+	// mapping, so scaled frames get patches too. Close keeps the setting.
+	EditInPlace bool
+
 	placement FramePlacement
 	previous  *image.NRGBA
 	base      uint32
 	overlay   uint32
 	patches   []framePatch
 	uncertain []uint32
+	// interrupted is set when a write of in-place edits failed, so the
+	// image may hold part of an edit and the next update must be full.
+	interrupted bool
+}
+
+// editCell is the diff granularity, in raster pixels, for in-place edits on
+// a frame without a 1:1 cell mapping.
+var editCell = image.Pt(16, 16)
+
+// editing reports whether updates to where can be in-place edits.
+func (f *Frame) editing(where FramePlacement) bool {
+	return f.EditInPlace && len(f.patches) == 0 && f.base != 0 && where == f.placement
 }
 
 // Invalidate requests a complete refresh on the next presentation.
@@ -92,7 +110,8 @@ func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.
 		where.Col < 1 || where.Row < 1 || where.Cols < 1 || where.Rows < 1 {
 		return FrameUpdate{}, fmt.Errorf("invalid Kitty frame or placement")
 	}
-	if maxPatchBytes > 0 && (f.overlay != 0 || !where.MapsPixels(next.Rect.Size())) {
+	edits := f.editing(where)
+	if maxPatchBytes > 0 && (f.overlay != 0 || !edits && !where.MapsPixels(next.Rect.Size())) {
 		return FrameUpdate{Kind: UpdateSkipped}, nil
 	}
 	kind, boxes := f.plan(next, where, damage)
@@ -106,10 +125,18 @@ func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.
 	f.abortPending(&out)
 	var newIDs []uint32
 	var replacement []framePatch
+	edits = edits && kind != UpdateFull
 	for _, box := range boxes {
 		data, err := encodeFramePNG(next.SubImage(box))
 		if err != nil {
 			return FrameUpdate{}, err
+		}
+		if edits {
+			out.WriteString(EditFrame(f.base, 1, box.Min, box.Size(), data))
+			if maxPatchBytes > 0 && out.Len() > maxPatchBytes {
+				return FrameUpdate{Kind: UpdateSkipped}, nil
+			}
+			continue
 		}
 		// Use the same random image ID range as the door screen. IDs are
 		// per raster update, including when boxes contain identical pixels.
@@ -161,13 +188,14 @@ func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.
 	if err := send(out.String()); err != nil {
 		// A write may have reached the terminal in part. Rebuild from a
 		// full image on retry and retain the IDs for cleanup.
+		f.interrupted = f.interrupted || edits
 		f.uncertain = append(f.uncertain, newIDs...)
 		if f.overlay != 0 {
 			f.uncertain = append(f.uncertain, f.overlay)
 		}
 		return FrameUpdate{}, err
 	}
-	f.uncertain = nil
+	f.uncertain, f.interrupted = nil, false
 	f.overlay = overlayID
 	f.placement, f.patches = where, replacement
 	if kind == UpdateFull {
@@ -200,12 +228,12 @@ func (f *Frame) Close(send func(string) error) error {
 			return err
 		}
 	}
-	*f = Frame{}
+	*f = Frame{EditInPlace: f.EditInPlace}
 	return nil
 }
 
 func (f *Frame) abortPending(out *strings.Builder) {
-	if len(f.uncertain) == 0 {
+	if len(f.uncertain) == 0 && !f.interrupted {
 		return
 	}
 	// The prior write may have stopped inside an APC or a chunked upload.
@@ -217,17 +245,22 @@ func (f *Frame) abortPending(out *strings.Builder) {
 
 func (f *Frame) plan(next *image.NRGBA, where FramePlacement, damage []image.Rectangle) (UpdateKind, []image.Rectangle) {
 	full := []image.Rectangle{next.Rect}
-	if f.previous == nil || next.Rect != f.previous.Rect || where != f.placement || len(f.uncertain) != 0 {
+	if f.previous == nil || next.Rect != f.previous.Rect || where != f.placement || len(f.uncertain) != 0 || f.interrupted {
 		return UpdateFull, full
 	}
 	cell := where.CellPixels
 	if !where.MapsPixels(next.Rect.Size()) {
-		if !pixelsChanged(f.previous, next, next.Rect) {
-			return UpdateNone, nil
+		if !f.editing(where) {
+			if !pixelsChanged(f.previous, next, next.Rect) {
+				return UpdateNone, nil
+			}
+			return UpdateFull, full
 		}
-		return UpdateFull, full
+		// Edits address raster pixels, so any grid works.
+		cell = editCell
 	}
-	grid := image.NewAlpha(image.Rect(0, 0, where.Cols, where.Rows))
+	size := next.Rect.Size()
+	grid := image.NewAlpha(image.Rect(0, 0, (size.X+cell.X-1)/cell.X, (size.Y+cell.Y-1)/cell.Y))
 	cellBounds := func(r image.Rectangle) image.Rectangle {
 		return image.Rect(r.Min.X/cell.X, r.Min.Y/cell.Y, (r.Max.X+cell.X-1)/cell.X, (r.Max.Y+cell.Y-1)/cell.Y)
 	}
@@ -236,12 +269,12 @@ func (f *Frame) plan(next *image.NRGBA, where FramePlacement, damage []image.Rec
 	}
 	if damage == nil {
 		for y := 0; y < next.Rect.Max.Y; y += cell.Y {
-			strip := image.Rect(0, y, next.Rect.Max.X, y+cell.Y)
+			strip := image.Rect(0, y, next.Rect.Max.X, y+cell.Y).Intersect(next.Rect)
 			if !pixelsChanged(f.previous, next, strip) {
 				continue
 			}
 			for x := 0; x < next.Rect.Max.X; x += cell.X {
-				r := image.Rect(x, y, x+cell.X, y+cell.Y)
+				r := image.Rect(x, y, x+cell.X, y+cell.Y).Intersect(next.Rect)
 				if pixelsChanged(f.previous, next, r) {
 					grid.Pix[grid.PixOffset(x/cell.X, y/cell.Y)] = 255
 				}
@@ -266,6 +299,11 @@ func (f *Frame) plan(next *image.NRGBA, where FramePlacement, damage []image.Rec
 	single, multiple := patchRectangles(grid, cell)
 	if single.Empty() {
 		return UpdateNone, nil
+	}
+	// The last row and column of a coarse edit grid can overhang the raster.
+	single = single.Intersect(next.Rect)
+	for i := range multiple {
+		multiple[i] = multiple[i].Intersect(next.Rect)
 	}
 	// A bounding box can extend into old patches that the cell mask missed.
 	for {
