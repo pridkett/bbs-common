@@ -97,6 +97,13 @@ replacements when pixels change. `FrameUpdate.Bytes` counts the Kitty command
 bytes submitted before transport compression. Measure client-visible latency
 separately.
 
+For optional animation, supply the previous and next dirty rectangles to
+`frame.PresentPatches(next, placement, damage, maxBytes, send)`. Its byte limit
+includes uploads, cursor moves, and deletes. `UpdateSkipped` means the terminal
+and the presenter's saved pixels are untouched. Discard the tentative raster
+changes or restore them from your last displayed frame. A regular `Present`
+still handles input-driven or full-frame updates.
+
 Call `frame.Invalidate()` if an external clear or terminal screen change makes the
 next presentation require a full refresh. Call `frame.Close(send)` before leaving
 the Kitty screen to release its images.
