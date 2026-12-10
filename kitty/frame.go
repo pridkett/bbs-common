@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"image/png"
 	"math/rand/v2"
 	"strings"
 )
@@ -16,6 +15,11 @@ type FramePlacement struct {
 	Col, Row, Cols, Rows int
 	CellPixels           image.Point
 	Z                    int32
+}
+
+func (p FramePlacement) mapsPixels(size image.Point) bool {
+	return p.CellPixels.X > 0 && p.CellPixels.Y > 0 &&
+		size == image.Pt(p.Cols*p.CellPixels.X, p.Rows*p.CellPixels.Y)
 }
 
 type UpdateKind string
@@ -46,6 +50,7 @@ type Frame struct {
 	placement FramePlacement
 	previous  *image.NRGBA
 	base      uint32
+	overlay   uint32
 	patches   []framePatch
 	uncertain []uint32
 }
@@ -66,12 +71,16 @@ const (
 // changes must be inside damage. The first frame and any new geometry use a
 // full image. next may be reused by the caller after Present returns.
 func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.Rectangle, send func(string) error) (FrameUpdate, error) {
+	return f.present(next, where, damage, nil, send)
+}
+
+func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.Rectangle, overlay *image.NRGBA, send func(string) error) (FrameUpdate, error) {
 	if next == nil || next.Rect.Empty() || next.Rect.Min != (image.Point{}) ||
 		where.Col < 1 || where.Row < 1 || where.Cols < 1 || where.Rows < 1 {
 		return FrameUpdate{}, fmt.Errorf("invalid Kitty frame or placement")
 	}
 	kind, boxes := f.plan(next, where, damage)
-	if kind == UpdateNone {
+	if kind == UpdateNone && f.overlay == 0 && overlay == nil {
 		return FrameUpdate{Kind: kind}, nil
 	}
 	var out strings.Builder
@@ -79,8 +88,8 @@ func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.
 	var newIDs []uint32
 	var replacement []framePatch
 	for _, box := range boxes {
-		var data bytes.Buffer
-		if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&data, next.SubImage(box)); err != nil {
+		data, err := encodeFramePNG(next.SubImage(box))
+		if err != nil {
 			return FrameUpdate{}, err
 		}
 		// Use the same random image ID range as the door screen. IDs are
@@ -98,7 +107,18 @@ func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.
 		}
 		// A combined upload and placement works with clients that only
 		// implement the baseline display command.
-		out.WriteString(p.draw(data.Bytes()))
+		out.WriteString(p.draw(data))
+	}
+	var overlayID uint32
+	if overlay != nil {
+		data, err := encodeFramePNG(overlay)
+		if err != nil {
+			return FrameUpdate{}, err
+		}
+		overlayID = rand.Uint32()>>1 | 1<<30
+		newIDs = append(newIDs, overlayID)
+		p := Placement{ImageID: overlayID, PlacementID: 1, Col: where.Col, Row: where.Row, Cols: where.Cols, Rows: where.Rows, Z: where.Z + 2}
+		out.WriteString(p.draw(data))
 	}
 	if kind == UpdateFull && f.base != 0 {
 		out.WriteString(Delete(f.base, "I", 0))
@@ -110,13 +130,20 @@ func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.
 			replacement = append(replacement, p)
 		}
 	}
+	if f.overlay != 0 {
+		out.WriteString(Delete(f.overlay, "I", 0))
+	}
 	if err := send(out.String()); err != nil {
 		// A write may have reached the terminal in part. Rebuild from a
 		// full image on retry and retain the IDs for cleanup.
 		f.uncertain = append(f.uncertain, newIDs...)
+		if f.overlay != 0 {
+			f.uncertain = append(f.uncertain, f.overlay)
+		}
 		return FrameUpdate{}, err
 	}
 	f.uncertain = nil
+	f.overlay = overlayID
 	f.placement, f.patches = where, replacement
 	if kind == UpdateFull {
 		f.base = newIDs[0]
@@ -134,6 +161,9 @@ func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.
 func (f *Frame) Close(send func(string) error) error {
 	var out strings.Builder
 	f.abortPending(&out)
+	if f.overlay != 0 {
+		out.WriteString(Delete(f.overlay, "I", 0))
+	}
 	for _, p := range f.patches {
 		out.WriteString(Delete(p.id, "I", 0))
 	}
@@ -166,7 +196,7 @@ func (f *Frame) plan(next *image.NRGBA, where FramePlacement, damage []image.Rec
 		return UpdateFull, full
 	}
 	cell := where.CellPixels
-	if cell.X <= 0 || cell.Y <= 0 || next.Rect.Size() != image.Pt(where.Cols*cell.X, where.Rows*cell.Y) {
+	if !where.mapsPixels(next.Rect.Size()) {
 		if !pixelsChanged(f.previous, next, next.Rect) {
 			return UpdateNone, nil
 		}
