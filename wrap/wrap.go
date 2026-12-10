@@ -1,7 +1,6 @@
-// Package wrap breaks text into lines that fit a terminal: on word boundaries,
-// by display width, with ANSI escape sequences taking no room. It handles
-// UTF-8 text and raw CP437 bytes alike, so a BBS and its door games wrap the
-// same way.
+// Package wrap breaks UTF-8 text into lines that fit a terminal: on word
+// boundaries, by display width (package cells), with ANSI escape sequences
+// taking no room, so a BBS and its door games wrap the same way.
 //
 // Words longer than a line are split where they must be. Existing line
 // breaks are kept. A color set before a break is set again at the start of
@@ -12,18 +11,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/mattn/go-runewidth"
-
+	"github.com/pridkett/bbs-common/cells"
 	"github.com/pridkett/bbs-common/cp437"
 )
-
-// cells measures runes as a Western terminal does: box drawing and other
-// East Asian ambiguous characters are one cell wide.
-var cells = func() *runewidth.Condition {
-	c := runewidth.NewCondition()
-	c.EastAsianWidth = false
-	return c
-}()
 
 // Text wraps UTF-8 text to width cells and returns its lines. Spaces at a
 // break are dropped; spaces that indent a paragraph are kept. Tabs count as
@@ -39,6 +29,8 @@ func Text(s string, width int) []string {
 }
 
 // CP437 wraps CP437 bytes to width cells. Every printable byte is one cell.
+//
+// Deprecated: decode legacy bytes with cp437.Decode and use Text.
 func CP437(b []byte, width int) [][]byte {
 	lines := Text(cp437.Decode(b), width)
 	out := make([][]byte, len(lines))
@@ -49,19 +41,7 @@ func CP437(b []byte, width int) [][]byte {
 }
 
 // Width is the display width of s in cells, ignoring escape sequences.
-func Width(s string) int {
-	n := 0
-	for i := 0; i < len(s); {
-		if size := sequenceLength(s[i:]); size > 0 {
-			i += size
-			continue
-		}
-		r, size := utf8.DecodeRuneInString(s[i:])
-		n += cells.RuneWidth(r)
-		i += size
-	}
-	return n
-}
+func Width(s string) int { return cells.Width(s) }
 
 type token struct {
 	text  string
@@ -82,7 +62,7 @@ type wrapper struct {
 
 func (w *wrapper) paragraph(s string) {
 	for i := 0; i < len(s); {
-		if size := sequenceLength(s[i:]); size > 0 {
+		if size := cells.SequenceLength(s[i:]); size > 0 {
 			w.word = append(w.word, token{text: s[i : i+size], seq: true})
 			i += size
 			continue
@@ -143,33 +123,4 @@ func (w *wrapper) endLine() {
 	w.line.Reset()
 	w.line.WriteString(w.active)
 	w.used = 0
-}
-
-// sequenceLength returns the length of the escape sequence at the start of s,
-// or 0 when s does not start with one. CSI, OSC, APC, DCS, PM and SOS strings
-// and two-byte escapes are recognized; an unterminated one runs to the end.
-func sequenceLength(s string) int {
-	if len(s) < 2 || s[0] != 0x1b {
-		return 0
-	}
-	switch s[1] {
-	case '[':
-		for i := 2; i < len(s); i++ {
-			if s[i] >= 0x40 && s[i] <= 0x7e {
-				return i + 1
-			}
-		}
-		return len(s)
-	case ']', '_', 'P', '^', 'X':
-		for i := 2; i < len(s); i++ {
-			if s[i] == 0x07 && s[1] == ']' {
-				return i + 1
-			}
-			if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
-				return i + 2
-			}
-		}
-		return len(s)
-	}
-	return 2
 }
