@@ -87,3 +87,37 @@ func TestFrameResynchronizesAfterWriteFailure(t *testing.T) {
 		t.Fatalf("closing did not free frame state: %v", err)
 	}
 }
+
+func TestFrameRefreshResendsDisturbedCells(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 640, 384))
+	where := FramePlacement{Row: 1, Col: 1, Cols: 80, Rows: 24, CellPixels: image.Pt(8, 16), Z: 10}
+	var frame Frame
+	var output string
+	send := func(text string) error { output += text; return nil }
+	frame.Refresh(image.Rect(0, 0, 640, 16)) // Nothing presented yet.
+	if got, err := frame.Present(img, where, nil, send); err != nil || got.Kind != UpdateFull {
+		t.Fatalf("first present = %+v, %v", got, err)
+	}
+
+	// Text rewrote row 3. Unchanged pixels there must still be sent again.
+	frame.Refresh(image.Rect(0, 32, 640, 48))
+	output = ""
+	got, err := frame.Present(img, where, nil, send)
+	if err != nil || got.Kind != UpdateSingle || got.Rectangles != 1 || frame.patches[0].bounds != image.Rect(0, 32, 640, 48) {
+		t.Fatalf("refresh present = %+v, %v, patches %+v", got, err, frame.patches)
+	}
+	if got, err := frame.Present(img, where, nil, send); err != nil || got.Kind != UpdateNone {
+		t.Fatalf("refresh was not consumed: %+v, %v", got, err)
+	}
+
+	// Scaled placements cannot patch cells, so a refresh sends the whole image.
+	scaled := where
+	scaled.CellPixels = image.Point{}
+	if _, err := frame.Present(img, scaled, nil, send); err != nil {
+		t.Fatal(err)
+	}
+	frame.Refresh(image.Rect(0, 0, 8, 16))
+	if got, err := frame.Present(img, scaled, nil, send); err != nil || got.Kind != UpdateFull {
+		t.Fatalf("scaled refresh = %+v, %v", got, err)
+	}
+}

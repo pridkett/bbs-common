@@ -105,7 +105,10 @@ changes or restore them from your last displayed frame. A regular `Present`
 still handles input-driven or full-frame updates.
 
 Call `frame.Invalidate()` if an external clear or terminal screen change makes the
-next presentation require a full refresh. Call `frame.Close(send)` before leaving
+next presentation require a full refresh. If you write text into cells under the
+frame, call `frame.Refresh(regions...)` with their frame-local pixel boxes. Some
+clients keep one image per cell, so the text removes the image there; the next
+presentation resends those cells even if their pixels did not change. Call `frame.Close(send)` before leaving
 the Kitty screen to release its images.
 
 ### Cover a frame with a dialog
