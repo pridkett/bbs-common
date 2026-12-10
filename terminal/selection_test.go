@@ -475,8 +475,8 @@ func TestSelectionSoundCues(t *testing.T) {
 	if r, err := c.Select(context.Background(), o, nil); err != nil || r.Key != "C" {
 		t.Fatal(r, err)
 	}
-	if strings.Join(events, ",") != "move,error" {
-		t.Fatalf("events = %v, want move then error (none for the first draw)", events)
+	if strings.Join(events, ",") != "open,move,error" {
+		t.Fatalf("events = %v, want open after the first draw, then move and error", events)
 	}
 	if !strings.Contains(out.String(), "<move>") || !strings.Contains(out.String(), "<error>") {
 		t.Fatal("cue sequences were not written")
