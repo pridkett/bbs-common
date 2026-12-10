@@ -61,6 +61,7 @@ type Frame struct {
 	overlay   uint32
 	patches   []framePatch
 	uncertain []uint32
+	stale     []image.Rectangle
 	// interrupted is set when a write of in-place edits failed, so the
 	// image may hold part of an edit and the next update must be full.
 	interrupted bool
@@ -76,7 +77,22 @@ func (f *Frame) editing(where FramePlacement) bool {
 }
 
 // Invalidate requests a complete refresh on the next presentation.
-func (f *Frame) Invalidate() { f.previous = nil }
+func (f *Frame) Invalidate() { f.previous = nil; f.stale = nil }
+
+// Refresh marks frame-local pixel regions whose terminal cells were disturbed,
+// for example by text written under the frame on a client that keeps one
+// image per cell. The next presentation resends those cells even if their
+// pixels did not change. Without a 1:1 pixel mapping it sends a full image.
+func (f *Frame) Refresh(regions ...image.Rectangle) {
+	if f.previous == nil {
+		return
+	}
+	for _, r := range regions {
+		if r = r.Intersect(f.previous.Rect); !r.Empty() {
+			f.stale = append(f.stale, r)
+		}
+	}
+}
 
 const (
 	// A cap limits terminal image state and the number of encoders per update.
@@ -195,7 +211,7 @@ func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.
 		}
 		return FrameUpdate{}, err
 	}
-	f.uncertain, f.interrupted = nil, false
+	f.uncertain, f.stale, f.interrupted = nil, nil, false
 	f.overlay = overlayID
 	f.placement, f.patches = where, replacement
 	if kind == UpdateFull {
@@ -250,8 +266,10 @@ func (f *Frame) plan(next *image.NRGBA, where FramePlacement, damage []image.Rec
 	}
 	cell := where.CellPixels
 	if !where.MapsPixels(next.Rect.Size()) {
-		if !f.editing(where) {
-			if !pixelsChanged(f.previous, next, next.Rect) {
+		// Edits change image data, not the cells text displaced, so a
+		// refresh needs the whole placement again.
+		if !f.editing(where) || len(f.stale) != 0 {
+			if len(f.stale) == 0 && !pixelsChanged(f.previous, next, next.Rect) {
 				return UpdateNone, nil
 			}
 			return UpdateFull, full
@@ -287,6 +305,9 @@ func (f *Frame) plan(next *image.NRGBA, where FramePlacement, damage []image.Rec
 				mark(r)
 			}
 		}
+	}
+	for _, r := range f.stale {
+		mark(r)
 	}
 
 	// Some clients store only one image per cell. A prior patch must be
