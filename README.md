@@ -144,6 +144,9 @@ AgentTerm and uses software composition on connections without verified stacking
 See the [shared Kitty graphics roadmap](https://github.com/pridkett/bbs-common/issues/7)
 for further work.
 
+The [scaled-image update study](tools/kitty-frame-study/README.md) compares
+image-local edits, rectangle copies, separate placements, and full uploads.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
