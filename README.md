@@ -12,6 +12,7 @@ need, so they agree on how a caller's line behaves.
 | [`wrap`](wrap) | Word wrapping by display width for UTF-8 text and CP437 bytes. Escape sequences take no room, long words split only when they must, and colors carry over to the next line. |
 | [`input`](input) | Decodes keys from escape sequences and SGR mouse reports (press, wheel, hover, drag, release) into one comparable `Key`. |
 | [`lightbar`](lightbar) | The navigation model behind lightbar menus: arrows, Tab, Home/End, paging, multiple columns, headings and disabled rows the bar skips, mouse hit-testing, multi-character shortcuts and the `[K]` hotkey marker. It draws nothing, so each program keeps its own look. |
+| [`terminal`](terminal) | A full-screen toolkit on one caller's connection: `Console` with line and hotkey input, lightbar menus over ANSI artwork with mouse hotspots, modal forms (text, secret and choice fields with validation), boxed dialogs (`Dialog`, `Confirm`, `Alert`), a cell `Canvas` with panels and themes, a message editor and MCI/pipe-code rendering. Every widget falls back to plain lines for callers without ANSI. |
 | [`kitty`](kitty) | Kitty graphics: probes a caller's terminal without losing keystrokes typed meanwhile, and encodes images and PNG uploads. |
 | [`tap`](tap) | The complete-clip profile of the terminal audio protocol: capabilities, clip limits and the upload, play and delete sequences. |
 | [`doorctx`](doorctx) | The launch context a BBS hands a door game: caller, time left, terminal size, Kitty, audio and simulated baud rate. |
