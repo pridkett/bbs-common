@@ -309,7 +309,7 @@ func TestShortcutMapsAllowedArrowSequences(t *testing.T) {
 }
 
 func TestLightbarArtworkCanvasAndOutputFailure(t *testing.T) {
-	for _, profile := range []Profile{{80, 20}, {40, 25}} {
+	for _, profile := range []Profile{{Cols: 80, Rows: 20}, {Cols: 40, Rows: 25}} {
 		c, out := selector(t, "\r", profile.Rows)
 		c.Profile = profile
 		o := selectOptions()

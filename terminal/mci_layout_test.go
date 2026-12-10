@@ -36,7 +36,7 @@ func TestMCIFormattedValuesRemainLiteral(t *testing.T) {
 	}
 }
 func TestMCIScreenControlsAndCoordinates(t *testing.T) {
-	c := RenderContext{Profile: Profile{80, 43}}
+	c := RenderContext{Profile: Profile{Cols: 80, Rows: 43}}
 	for _, tc := range []struct{ template, want string }{
 		{"%CLhello%LFworld", Clear + "hello\r\nworld"},
 		{"%xy05;40%", "\x1b[40;5H"},

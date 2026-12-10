@@ -44,7 +44,7 @@ func TestComposerAutosaveAndCtrlSDoNotPublish(t *testing.T) {
 		err    error
 	}
 	done := make(chan result, 1)
-	c := Console{In: in, Out: &output, Profile: Profile{80, 25}}
+	c := Console{In: in, Out: &output, Profile: Profile{Cols: 80, Rows: 25}}
 	go func() {
 		doc, action, err := c.EditMessage(ctx, EditorDocument{Subject: "Autosave subject"}, 16384, TextEditorOptions{AllowLater: true, AutosaveDelay: 10 * time.Millisecond, Checkpoint: func(_ context.Context, d EditorDocument) error { saves <- d; return nil }}, nil)
 		done <- result{doc, action, err}
@@ -135,7 +135,7 @@ func TestComposerLimitsPasteAndKeepsTerminalModesBounded(t *testing.T) {
 			t.Fatalf("missing restoration %q", mode)
 		}
 	}
-	for _, profile := range []Profile{{40, 20}, {80, 25}, {80, 43}, {132, 50}} {
+	for _, profile := range []Profile{{Cols: 40, Rows: 20}, {Cols: 80, Rows: 25}, {Cols: 80, Rows: 43}, {Cols: 132, Rows: 50}} {
 		t.Run(fmt.Sprint(profile), func(t *testing.T) {
 			c, _ := textEditorConsole("\x1bOQ", profile.Rows)
 			c.Profile = profile
@@ -166,7 +166,7 @@ func TestComposerIdleTimeoutResetsOnInput(t *testing.T) {
 	defer cancel()
 	in := make(chan byte)
 	done := make(chan error, 1)
-	c := Console{In: in, Out: &bytes.Buffer{}, Profile: Profile{80, 25}}
+	c := Console{In: in, Out: &bytes.Buffer{}, Profile: Profile{Cols: 80, Rows: 25}}
 	go func() {
 		_, _, err := c.EditMessage(ctx, EditorDocument{Subject: "Idle"}, 16384, TextEditorOptions{IdleTimeout: 100 * time.Millisecond}, nil)
 		done <- err

@@ -16,7 +16,7 @@ func textEditorConsole(input string, rows int) (*Console, *bytes.Buffer) {
 	}
 	close(in)
 	out := new(bytes.Buffer)
-	return &Console{In: in, Out: out, Profile: Profile{80, rows}}, out
+	return &Console{In: in, Out: out, Profile: Profile{Cols: 80, Rows: rows}}, out
 }
 
 func TestTextEditorOverwriteDeletionAndUndo(t *testing.T) {

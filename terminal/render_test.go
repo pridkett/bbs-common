@@ -73,7 +73,7 @@ func FuzzRender(f *testing.F) {
 			return
 		}
 		_ = Render(s, RenderContext{Tokens: map[string]string{"UN": s}})
-		_ = RenderScreen(s, RenderContext{Profile: Profile{80, 43}, Tokens: map[string]string{"UN": s}})
+		_ = RenderScreen(s, RenderContext{Profile: Profile{Cols: 80, Rows: 43}, Tokens: map[string]string{"UN": s}})
 		if strings.ContainsRune(Plain(s), '\x1b') {
 			t.Fatal("escape leaked")
 		}

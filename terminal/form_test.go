@@ -18,7 +18,7 @@ func formConsole(input string, cols, rows int) (*Console, *bytes.Buffer) {
 	}
 	close(in)
 	out := new(bytes.Buffer)
-	return &Console{In: in, Out: out, Profile: Profile{cols, rows}}, out
+	return &Console{In: in, Out: out, Profile: Profile{Cols: cols, Rows: rows}}, out
 }
 func TestFormEditsUnicodeChoicesAndClearsValues(t *testing.T) {
 	c, out := formConsole("New 世界\x1b[D!\t\x15\t \x13", 80, 25)
@@ -61,7 +61,7 @@ func TestFormSaveCancelAndValidation(t *testing.T) {
 	}
 }
 func TestFormScrollsAndLimitsUTF8Bytes(t *testing.T) {
-	for _, profile := range []Profile{{40, 20}, {80, 25}, {132, 43}, {240, 100}} {
+	for _, profile := range []Profile{{Cols: 40, Rows: 20}, {Cols: 80, Rows: 25}, {Cols: 132, Rows: 43}, {Cols: 240, Rows: 100}} {
 		fields := make([]FormField, 30)
 		for i := range fields {
 			fields[i] = FormField{ID: fmt.Sprint(i), Label: fmt.Sprintf("Field %d", i), Value: "initial"}
@@ -129,7 +129,7 @@ func (n formNotification) Text() string {
 func TestFormNotificationsPreserveDraft(t *testing.T) {
 	in := make(chan byte, 16)
 	out := new(bytes.Buffer)
-	c := Console{In: in, Out: out, Profile: Profile{80, 25}}
+	c := Console{In: in, Out: out, Profile: Profile{Cols: 80, Rows: 25}}
 	alerts := make(chan Notification, 1)
 	alerts <- formNotification{in}
 	v, err := c.Form(t.Context(), FormOptions{Fields: []FormField{{ID: "name", Value: "before"}}}, alerts)
@@ -140,7 +140,7 @@ func TestFormNotificationsPreserveDraft(t *testing.T) {
 func TestFormEscapeTimeout(t *testing.T) {
 	in := make(chan byte, 1)
 	in <- 27
-	c := Console{In: in, Out: io.Discard, Profile: Profile{80, 25}}
+	c := Console{In: in, Out: io.Discard, Profile: Profile{Cols: 80, Rows: 25}}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	if _, err := c.Form(ctx, FormOptions{Fields: []FormField{{ID: "name"}}}, nil); !errors.Is(err, ErrCancelled) {
@@ -187,7 +187,7 @@ func formMouse(button, x, y int, pressed bool) string {
 	return fmt.Sprintf("\x1b[<%d;%d;%d%s", button, x, y, final)
 }
 func TestFormMouseFieldsButtonsAndCaret(t *testing.T) {
-	for _, profile := range []Profile{{40, 20}, {80, 25}, {132, 43}} {
+	for _, profile := range []Profile{{Cols: 40, Rows: 20}, {Cols: 80, Rows: 25}, {Cols: 132, Rows: 43}} {
 		t.Run(fmt.Sprint(profile), func(t *testing.T) {
 			view := newFormView(profile, 2)
 			input := formMouse(0, view.left+view.valueX+2, view.top+3, true) + "!" +
@@ -208,7 +208,7 @@ func TestFormMouseFieldsButtonsAndCaret(t *testing.T) {
 	}
 }
 func TestFormMouseSaveValidatesAndCancelDiscards(t *testing.T) {
-	view := newFormView(Profile{80, 25}, 1)
+	view := newFormView(Profile{Cols: 80, Rows: 25}, 1)
 	save := formMouse(0, view.left+view.buttons[0].X+5, view.top+view.buttons[0].Y+1, true)
 	input := save + formMouse(0, view.left+2, view.top+3, true) + "Valid" + save
 	c, out := formConsole(input, 80, 25)
@@ -223,7 +223,7 @@ func TestFormMouseSaveValidatesAndCancelDiscards(t *testing.T) {
 	}
 }
 func TestFormMouseIgnoresHoverReleaseAndOutsideClicks(t *testing.T) {
-	view := newFormView(Profile{80, 25}, 1)
+	view := newFormView(Profile{Cols: 80, Rows: 25}, 1)
 	x, y := view.left+view.buttons[1].X+4, view.top+view.buttons[1].Y+1
 	input := formMouse(35, x, y, true) + formMouse(0, x, y, false) + formMouse(2, x, y, true) + formMouse(0, 1, 1, true) + "\x13"
 	c, _ := formConsole(input, 80, 25)
@@ -233,7 +233,7 @@ func TestFormMouseIgnoresHoverReleaseAndOutsideClicks(t *testing.T) {
 	}
 }
 func TestFormMouseScrollHitTestingAndWideText(t *testing.T) {
-	profile := Profile{40, 20}
+	profile := Profile{Cols: 40, Rows: 20}
 	view := newFormView(profile, 15)
 	fields := make([]FormField, 15)
 	for i := range fields {
@@ -245,7 +245,7 @@ func TestFormMouseScrollHitTestingAndWideText(t *testing.T) {
 	if err != nil || values["1"] != "changed" || values["0"] != "before" {
 		t.Fatalf("scroll/click mapped to wrong field: %v %v", values, err)
 	}
-	view = newFormView(Profile{80, 25}, 1)
+	view = newFormView(Profile{Cols: 80, Rows: 25}, 1)
 	c, _ = formConsole(formMouse(0, view.left+view.valueX+2, view.top+3, true)+"!\x13", 80, 25)
 	values, err = c.Form(t.Context(), FormOptions{Fields: []FormField{{ID: "text", Value: "a世界b"}}}, nil)
 	if err != nil || values["text"] != "a!世界b" {
@@ -253,7 +253,7 @@ func TestFormMouseScrollHitTestingAndWideText(t *testing.T) {
 	}
 }
 func TestFormChoicePopupMouseAndKeyboard(t *testing.T) {
-	profile := Profile{80, 25}
+	profile := Profile{Cols: 80, Rows: 25}
 	view := newFormView(profile, 1)
 	fields := []FormField{{ID: "action", Label: "Action", Value: "action-00"}}
 	for i := 0; i < 30; i++ {
@@ -283,7 +283,7 @@ func TestFormChoicePopupMouseAndKeyboard(t *testing.T) {
 }
 
 func TestFormMouseCaretUsesDisplayedWindowAndMasksSecrets(t *testing.T) {
-	profile := Profile{80, 25}
+	profile := Profile{Cols: 80, Rows: 25}
 	view := newFormView(profile, 2)
 	long := "start-" + strings.Repeat("x", 90) + "-end"
 	input := formMouse(0, view.left+view.valueX+1, view.top+4, true) + "!\x13"
@@ -300,7 +300,7 @@ func TestFormMouseCaretUsesDisplayedWindowAndMasksSecrets(t *testing.T) {
 	}
 }
 func TestFormDialogDrawingStaysWithinScreenAndMatchesMouseTargets(t *testing.T) {
-	for _, profile := range []Profile{{40, 20}, {80, 25}, {132, 43}, {240, 100}} {
+	for _, profile := range []Profile{{Cols: 40, Rows: 20}, {Cols: 80, Rows: 25}, {Cols: 132, Rows: 43}, {Cols: 240, Rows: 100}} {
 		fields := make([]FormField, 14)
 		values := FormValues{}
 		for i := range fields {
