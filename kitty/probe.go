@@ -17,6 +17,15 @@ var (
 	// kittyReply starts every reply to the probe's image. Replies to frame
 	// and animation commands add keys such as ",r=1" before the ";".
 	kittyReply = "\x1b_Gi=31"
+
+	// audioQuery asks for Terminal Audio Protocol support, with the same
+	// Device Attributes sentinel, and audioReply starts its answer.
+	audioQuery = "\x1b_Aa=q\x1b\\\x1b[c"
+	audioReply = "\x1b_Aa=q"
+
+	// replyPrefixes start the replies the filter keeps out of keystrokes,
+	// even when they arrive late.
+	replyPrefixes = [...]string{kittyReply, audioReply}
 )
 
 const primaryDA = "\x1b[?"
@@ -26,9 +35,9 @@ type ContextWriter interface {
 	WriteContext(ctx context.Context, p []byte) (int, error)
 }
 
-// Probe demultiplexes Kitty replies from a caller's input stream, so the same
-// stream can carry keystrokes for menus and games. Once queried, even a late
-// graphics reply cannot become keystrokes.
+// Probe demultiplexes Kitty graphics and Terminal Audio Protocol replies from
+// a caller's input stream, so the same stream can carry keystrokes for menus
+// and games. Once queried, even a late reply cannot become keystrokes.
 type Probe struct {
 	attempt atomic.Pointer[kittyAttempt]
 	done    chan struct{}
@@ -36,7 +45,8 @@ type Probe struct {
 
 type kittyAttempt struct {
 	deadline time.Time
-	replies  chan bool
+	prefix   string        // the reply this attempt waits for
+	replies  chan string   // the whole reply, or "" for Device Attributes only
 	answered chan struct{} // closed by the Device Attributes reply
 }
 
@@ -54,7 +64,20 @@ func Input(ctx context.Context, in <-chan byte) (<-chan byte, *Probe) {
 // terminal ignored the graphics query. When out is a ContextWriter, the query
 // write is cancelled with ctx.
 func (p *Probe) Detect(ctx context.Context, out io.Writer) (bool, error) {
-	return p.ask(ctx, out, kittyQuery)
+	return p.askOK(ctx, out, kittyQuery)
+}
+
+// DetectAudio asks for Terminal Audio Protocol support, waiting up to a
+// second, and returns the reply after "a=q;", such as
+// "OK;V=1,r=44100|48000,c=1|2,s=raw/s16le". It returns "" when the terminal
+// answered only Device Attributes or not at all. tap.ParseQueryReply turns
+// the reply into a capability.
+func (p *Probe) DetectAudio(ctx context.Context, out io.Writer) (string, error) {
+	reply, err := p.ask(ctx, out, audioQuery, audioReply)
+	if err != nil || reply == "" {
+		return "", err
+	}
+	return strings.TrimSuffix(reply[len(audioReply)+1:], "\x1b\\"), nil
 }
 
 // FrameCapabilities reports Kitty features beyond placing images, verified by
@@ -78,34 +101,40 @@ func (p *Probe) DetectFrames(ctx context.Context, out io.Writer) (FrameCapabilit
 	stop := "\x1b_Ga=a,i=" + id + ",s=1\x1b\\"
 	free := Delete(probeID, "I", 0)
 	var err error
-	if caps.Edit, err = p.ask(ctx, out, upload+edit+"\x1b[c"); err != nil || !caps.Edit {
+	if caps.Edit, err = p.askOK(ctx, out, upload+edit+"\x1b[c"); err != nil || !caps.Edit {
 		_, _ = writeContext(ctx, out, []byte(free))
 		return FrameCapabilities{}, err
 	}
-	caps.Animate, err = p.ask(ctx, out, stop+free+"\x1b[c")
+	caps.Animate, err = p.askOK(ctx, out, stop+free+"\x1b[c")
 	return caps, err
 }
 
+// askOK asks a Kitty query and reports whether the probe image's reply was OK.
+func (p *Probe) askOK(ctx context.Context, out io.Writer, query string) (bool, error) {
+	reply, err := p.ask(ctx, out, query, kittyReply)
+	return reply != "" && replyOK(reply), err
+}
+
 // ask writes query, which must end with a primary Device Attributes request,
-// and reports whether the probe image's reply was OK. It returns once the
-// terminal has answered both, so a late Device Attributes reply cannot end
-// the next check.
-func (p *Probe) ask(ctx context.Context, out io.Writer, query string) (bool, error) {
+// and returns the reply that starts with prefix, or "" if the terminal
+// answered only Device Attributes. It returns once the terminal has answered
+// both, so a late Device Attributes reply cannot end the next check.
+func (p *Probe) ask(ctx context.Context, out io.Writer, query, prefix string) (string, error) {
 	check, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	end, _ := check.Deadline()
-	attempt := &kittyAttempt{deadline: end, replies: make(chan bool, 1), answered: make(chan struct{})}
+	attempt := &kittyAttempt{deadline: end, prefix: prefix, replies: make(chan string, 1), answered: make(chan struct{})}
 	p.attempt.Store(attempt)
 	n, err := writeContext(check, out, []byte(query))
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if n != len(query) {
-		return false, io.ErrShortWrite
+		return "", io.ErrShortWrite
 	}
 	select {
-	case supported := <-attempt.replies:
-		if supported {
+	case reply := <-attempt.replies:
+		if reply != "" {
 			// Terminals answer in order, so Device Attributes follows.
 			select {
 			case <-attempt.answered:
@@ -113,21 +142,42 @@ func (p *Probe) ask(ctx context.Context, out io.Writer, query string) (bool, err
 			case <-check.Done():
 			}
 		}
-		return supported, nil
+		return reply, nil
 	case <-p.done:
-		return false, io.EOF
+		return "", io.EOF
 	case <-check.Done():
-		return false, ctx.Err()
+		return "", ctx.Err()
 	}
 }
 
-// probeReply reports whether seq can still be, or is, a reply about the probe
-// image: the prefix, then "," or ";" so that IDs such as 310 stay keystrokes.
+// probeReply reports whether seq can still be, or is, a probe reply.
 func probeReply(seq string) bool {
-	if len(seq) <= len(kittyReply) {
-		return strings.HasPrefix(kittyReply, seq)
+	for _, prefix := range replyPrefixes {
+		if replyFor(seq, prefix) {
+			return true
+		}
 	}
-	return strings.HasPrefix(seq, kittyReply) && (seq[len(kittyReply)] == ';' || seq[len(kittyReply)] == ',')
+	return false
+}
+
+// replyFor reports whether seq can still be, or is, a reply starting with
+// prefix: the prefix, then "," or ";" so that IDs such as 310 stay keystrokes.
+func replyFor(seq, prefix string) bool {
+	if len(seq) <= len(prefix) {
+		return strings.HasPrefix(prefix, seq)
+	}
+	return strings.HasPrefix(seq, prefix) && (seq[len(prefix)] == ';' || seq[len(prefix)] == ',')
+}
+
+// heldReply returns the prefix of the probe reply that seq has started, or
+// "" if seq is not yet past a reply prefix.
+func heldReply(seq string) string {
+	for _, prefix := range replyPrefixes {
+		if len(seq) > len(prefix) && replyFor(seq, prefix) {
+			return prefix
+		}
+	}
+	return ""
 }
 
 // replyOK reports whether a complete reply, ending in ESC \, accepted the command.
@@ -158,9 +208,9 @@ func (p *Probe) filter(ctx context.Context, in <-chan byte, keys chan<- byte) {
 		}
 		return true
 	}
-	reply := func(attempt *kittyAttempt, ok bool) {
+	reply := func(attempt *kittyAttempt, r string) {
 		select {
-		case attempt.replies <- ok:
+		case attempt.replies <- r:
 		default:
 		}
 	}
@@ -215,15 +265,15 @@ func (p *Probe) filter(ctx context.Context, in <-chan byte, keys chan<- byte) {
 			seq = append(seq, b)
 			s := string(seq)
 			awaitingDA := attempt != nil && daSeen != attempt && time.Now().Before(attempt.deadline)
-			switch {
-			case len(seq) > len(kittyReply) && probeReply(s):
-				if len(seq) == len(kittyReply)+1 {
+			switch held := heldReply(s); {
+			case held != "":
+				if len(seq) == len(held)+1 {
 					timer.Reset(time.Second)
 					escapeDelay = timer.C
 				}
 				if strings.HasSuffix(s, "\x1b\\") {
-					if attempt != nil && time.Now().Before(attempt.deadline) {
-						reply(attempt, replyOK(s))
+					if attempt != nil && attempt.prefix == held && time.Now().Before(attempt.deadline) {
+						reply(attempt, s)
 					}
 					reset()
 				} else if len(seq) > 256 {
@@ -232,7 +282,7 @@ func (p *Probe) filter(ctx context.Context, in <-chan byte, keys chan<- byte) {
 			case awaitingDA && strings.HasPrefix(s, primaryDA):
 				if b == 'c' && len(s) > len(primaryDA) {
 					daSeen = attempt
-					reply(attempt, false)
+					reply(attempt, "")
 					close(attempt.answered)
 					reset()
 				} else if b != '?' && b != ';' && (b < '0' || b > '9') || len(seq) > 64 {
@@ -256,7 +306,7 @@ func (p *Probe) filter(ctx context.Context, in <-chan byte, keys chan<- byte) {
 // isProbeReply reports whether a held sequence belongs to a probe reply, so a
 // truncated one is discarded instead of replayed as keystrokes.
 func isProbeReply(seq []byte) bool {
-	return len(seq) > len(kittyReply) && probeReply(string(seq))
+	return heldReply(string(seq)) != ""
 }
 
 func writeContext(ctx context.Context, out io.Writer, b []byte) (int, error) {
