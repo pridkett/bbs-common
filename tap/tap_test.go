@@ -2,6 +2,7 @@ package tap
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -54,5 +55,30 @@ func TestUploadChunksAndScannerSkipsCues(t *testing.T) {
 	}
 	if got := display.String(); got != "hi\x1b_A\x1b_A\x1b_A\x1b_Gi=1;OK\x1b\\\x1b_A!" {
 		t.Fatalf("display bytes = %q", got)
+	}
+}
+
+func TestParseQueryReply(t *testing.T) {
+	for _, tt := range []struct {
+		reply   string
+		ok      bool
+		formats []string
+		mix     bool
+	}{
+		{"OK;V=1,r=44100|48000,c=1|2,s=raw/s16le|ogg/opus,x=rg-mix-1", true, []string{Opus, PCM}, true},
+		{"OK;V=1,r=44100|48000,c=1|2", true, []string{PCM}, false},
+		{"OK;V=1,s=raw/f32le", false, nil, false},
+		{"EINVAL", false, nil, false},
+	} {
+		c, ok := ParseQueryReply(tt.reply)
+		if ok != tt.ok {
+			t.Fatalf("%q: ok = %t", tt.reply, ok)
+		}
+		if !ok {
+			continue
+		}
+		if !slices.Equal(c.Formats, tt.formats) || c.Mix() != tt.mix {
+			t.Fatalf("%q: got %+v", tt.reply, c)
+		}
 	}
 }

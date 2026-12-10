@@ -127,3 +127,36 @@ func Play(id uint32) string { return fmt.Sprintf("\x1b_Aa=p,i=%d,p=1,k=0,q=2\x1b
 
 // Delete releases an uploaded cue.
 func Delete(id uint32) string { return fmt.Sprintf("\x1b_Aa=d,i=%d,q=2\x1b\\", id) }
+
+// ParseQueryReply turns a terminal's answer to the TAP capability query
+// (the text after "a=q;", such as "OK;V=1,r=48000,c=1|2,s=raw/s16le|ogg/opus,x=rg-mix-1")
+// into the capability a host may offer, preferring Ogg Opus. It reports false
+// when the terminal refused the query or shares no format with this package.
+// The draft defaults s to raw/s16le, and an "x" key lists extensions.
+func ParseQueryReply(reply string) (*Capability, bool) {
+	status, fields, _ := strings.Cut(reply, ";")
+	if status != "OK" {
+		return nil, false
+	}
+	formats := []string{PCM}
+	var extensions []string
+	for _, field := range strings.Split(fields, ",") {
+		key, value, _ := strings.Cut(field, "=")
+		switch key {
+		case "s":
+			formats = strings.Split(value, "|")
+		case "x":
+			extensions = strings.Split(value, "|")
+		}
+	}
+	c := &Capability{Profile: ClipProfile}
+	for _, format := range []string{Opus, PCM} {
+		if slices.Contains(formats, format) {
+			c.Formats = append(c.Formats, format)
+		}
+	}
+	if slices.Contains(extensions, MixExtension) {
+		c.Extensions = []string{MixExtension}
+	}
+	return c, c.Valid()
+}
