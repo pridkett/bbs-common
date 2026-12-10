@@ -71,9 +71,13 @@ type SelectionOptions struct {
 	Artwork               string
 	HeaderImage           func() (*KittyImage, error)    // Optional image for generated headings.
 	ArtworkImage          func() (SelectionImage, error) // Optional image, resolved after each full artwork redraw.
-	Layout                *SelectionLayout
-	Hotspots              *HotspotMap
-	Reflow                func(Profile, *SelectionOptions) // Refresh profile-dependent labels or artwork.
+	// Underlay is written after the screen is cleared on every full redraw,
+	// before artwork and choices: for example a Kitty image placed under the
+	// text. It is never rasterized for hotspot hit testing.
+	Underlay string
+	Layout   *SelectionLayout
+	Hotspots *HotspotMap
+	Reflow   func(Profile, *SelectionOptions) // Refresh profile-dependent labels or artwork.
 }
 
 func validShortcut(code string) bool {
@@ -378,6 +382,11 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 		}
 		if err := write(clearScreen + enableMouse + "\x1b[?25l"); err != nil {
 			return err
+		}
+		if o.Underlay != "" && !c.NoANSI {
+			if err := write(o.Underlay); err != nil {
+				return err
+			}
 		}
 		if o.Artwork != "" && artworkScreen == nil {
 			if err := write(o.Artwork + Reset); err != nil {
