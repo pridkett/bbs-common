@@ -99,9 +99,43 @@ separately.
 
 Call `frame.Invalidate()` if an external clear or terminal screen change makes the
 next presentation require a full refresh. Call `frame.Close(send)` before leaving
-the Kitty screen to release its images. See the
-[shared Kitty graphics roadmap](https://github.com/pridkett/bbs-common/issues/7)
-for retained image lifetimes, modal layers, and animation work.
+the Kitty screen to release its images.
+
+### Cover a frame with a dialog
+
+Keep the exact raster you last presented, including focus and any footer, while
+the dialog owns input. Build `kitty.Layer` values with frame-local pixel bounds
+and a source image. Layers are drawn back to front. `Opacity` ranges from 0 to
+255 and multiplies the image's own alpha. Use `kitty.Compose` to flatten layers
+into a raster when you need the composite in memory.
+
+```go
+layers := []kitty.Layer{
+    {Bounds: base.Bounds(), Image: image.NewUniform(color.NRGBA{A: 128}), Opacity: 255},
+    {Bounds: panelBounds, Image: dialogArt, Opacity: 255},
+}
+caps := kitty.LayerCapabilities{}
+if err := frame.PresentLayers(base, placement, layers, caps, send); err != nil {
+    return err
+}
+// Route input to the dialog until dismissal.
+return frame.PresentLayers(base, placement, nil, caps, send)
+```
+
+The zero capability value software-composites the dialog and submits it with
+the base's original placement. If a host has verified that a client blends
+overlapping Kitty placements and reveals the underlying images after deletion,
+it may set `StackedAlpha`. For a 1:1 frame this uploads an overlay above the base
+and any patches. Dismissal only deletes the overlay. Estimates, scaling, and
+fractional cell dimensions use the software path. Rebuild the base and dialog
+together on resize. `Present` and `Close` also release a live overlay.
+
+`SynchronizedOutput` independently brackets each write with DEC private mode
+2026. Enable it only when the host knows the terminal supports it. The baseline
+Kitty probe establishes neither capability. BRE exercises both paths with
+AgentTerm and uses software composition on connections without verified stacking.
+See the [shared Kitty graphics roadmap](https://github.com/pridkett/bbs-common/issues/7)
+for further work.
 
 ## License
 
