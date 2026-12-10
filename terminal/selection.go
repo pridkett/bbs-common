@@ -92,7 +92,7 @@ type SelectionOptions struct {
 	Layout   *SelectionLayout
 	Hotspots *HotspotMap
 	Reflow   func(Profile, *SelectionOptions) // Refresh profile-dependent labels or artwork.
-	// Sound returns sequences to write for a SoundMove or SoundError event,
+	// Sound returns sequences to write for a SoundOpen, SoundMove or SoundError event,
 	// such as a terminal audio cue, or "" for none. Sequences it returns must
 	// not move the cursor or draw.
 	Sound func(event string) string
@@ -100,6 +100,7 @@ type SelectionOptions struct {
 
 // Selection events passed to SelectionOptions.Sound.
 const (
+	SoundOpen  = "open"  // the screen finished its first draw
 	SoundMove  = "move"  // the highlight moved to another choice
 	SoundError = "error" // an unknown or incomplete command was typed
 )
@@ -615,6 +616,9 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 		return line(layout.Row+layout.Height+2, hint, 14)
 	}
 	if err = redraw(); err != nil {
+		return result, err
+	}
+	if err = cue(SoundOpen); err != nil {
 		return result, err
 	}
 	activate := func(key string) (bool, error) {
