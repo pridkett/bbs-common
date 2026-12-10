@@ -2,6 +2,9 @@
 // protocol (TAP): sound cues uploaded and played with APC "ESC _ A" sequences.
 // A host negotiates a Capability with the caller's terminal and passes it to
 // the program that plays sound.
+//
+// MixExtension adds a music bus with loops, volume and fades; Bank uploads
+// each sound once per connection; and LoadPack reads a theme's sound pack.
 package tap
 
 import (
@@ -25,16 +28,18 @@ const (
 	MaxClipBytes = 256 * 1024
 )
 
-// Capability describes the caller's supported formats in preference order.
+// Capability describes the caller's supported formats in preference order,
+// and any extensions to the clip profile (see MixExtension).
 type Capability struct {
-	Profile string   `json:"profile"`
-	Formats []string `json:"formats"`
+	Profile    string   `json:"profile"`
+	Formats    []string `json:"formats"`
+	Extensions []string `json:"extensions,omitempty"`
 }
 
 // Valid reports whether a host may offer c: the clip profile with one or two
-// distinct known formats.
+// distinct known formats and only known, distinct extensions.
 func (c *Capability) Valid() bool {
-	if c == nil || c.Profile != ClipProfile || len(c.Formats) == 0 || len(c.Formats) > 2 {
+	if c == nil || c.Profile != ClipProfile || len(c.Formats) == 0 || len(c.Formats) > 2 || len(c.Extensions) > 1 {
 		return false
 	}
 	for i, format := range c.Formats {
@@ -42,7 +47,23 @@ func (c *Capability) Valid() bool {
 			return false
 		}
 	}
+	for _, extension := range c.Extensions {
+		if extension != MixExtension {
+			return false
+		}
+	}
 	return true
+}
+
+// Mix reports whether c negotiated the mix extension: two buses, loops,
+// volume, pause, stop and fades.
+func (c *Capability) Mix() bool {
+	return c.Enabled() && slices.Contains(c.Extensions, MixExtension)
+}
+
+// Has reports whether c can play format.
+func (c *Capability) Has(format string) bool {
+	return c.Enabled() && slices.Contains(c.Formats, format)
 }
 
 // Enabled reports whether c negotiated at least one known codec. It is more
@@ -80,7 +101,9 @@ func (c Clip) Valid() bool {
 
 // Upload returns the sequences that transmit clip as cue id without playing
 // it. The terminal replies to none of them.
-func Upload(id uint32, clip Clip) string {
+func Upload(id uint32, clip Clip) string { return upload(id, clip, "") }
+
+func upload(id uint32, clip Clip, extra string) string {
 	var out strings.Builder
 	for offset := 0; offset < len(clip.Data); offset += ChunkBytes {
 		end := min(offset+ChunkBytes, len(clip.Data))
@@ -90,7 +113,7 @@ func Upload(id uint32, clip Clip) string {
 		}
 		var header string
 		if offset == 0 {
-			header = fmt.Sprintf("a=t,t=d,i=%d,s=%s,r=%d,c=%d,P=0,m=%d,q=2", id, clip.Format, clip.SampleRate, clip.Channels, more)
+			header = fmt.Sprintf("a=t,t=d,i=%d,s=%s,r=%d,c=%d,P=0%s,m=%d,q=2", id, clip.Format, clip.SampleRate, clip.Channels, extra, more)
 		} else {
 			header = fmt.Sprintf("a=t,i=%d,m=%d,q=2", id, more)
 		}

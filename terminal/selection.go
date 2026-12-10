@@ -92,7 +92,17 @@ type SelectionOptions struct {
 	Layout   *SelectionLayout
 	Hotspots *HotspotMap
 	Reflow   func(Profile, *SelectionOptions) // Refresh profile-dependent labels or artwork.
+	// Sound returns sequences to write for a SoundMove or SoundError event,
+	// such as a terminal audio cue, or "" for none. Sequences it returns must
+	// not move the cursor or draw.
+	Sound func(event string) string
 }
+
+// Selection events passed to SelectionOptions.Sound.
+const (
+	SoundMove  = "move"  // the highlight moved to another choice
+	SoundError = "error" // an unknown or incomplete command was typed
+)
 
 func validShortcut(code string) bool {
 	if code == " " {
@@ -320,6 +330,16 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 		}
 		return err
 	}
+	cue := func(event string) error {
+		if o.Sound == nil {
+			return nil
+		}
+		if seq := o.Sound(event); seq != "" {
+			return write(seq)
+		}
+		return nil
+	}
+	cuedSelection := -1
 	const enableMouse = "\x1b[?1003h\x1b[?1006h"
 	const disableMouse = "\x1b[?1006l\x1b[?1003l"
 	var placedArt *KittyImage
@@ -477,6 +497,14 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 		return result, err
 	}
 	redraw := func() error {
+		if selected != cuedSelection {
+			if cuedSelection >= 0 {
+				if err := cue(SoundMove); err != nil {
+					return err
+				}
+			}
+			cuedSelection = selected
+		}
 		if rasterDirty {
 			rasterDirty = false
 			art := SelectionRaster{}
@@ -684,6 +712,9 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 			c.skipLF = b == '\r'
 			if pending == "" && invalidInput {
 				status = "Unknown shortcut. Use arrows or type a valid command."
+				if err = cue(SoundError); err != nil {
+					return result, err
+				}
 				if err = redraw(); err != nil {
 					return result, err
 				}
@@ -695,6 +726,9 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 			}
 			if exact, _ := shortcutMatch(key, o.Shortcuts); !exact {
 				status = "Complete the command, or use arrows to select."
+				if err = cue(SoundError); err != nil {
+					return result, err
+				}
 				if err = redraw(); err != nil {
 					return result, err
 				}
@@ -862,6 +896,9 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 					invalidInput = true
 				}
 				status = "Unknown shortcut: " + key
+				if err = cue(SoundError); err != nil {
+					return result, err
+				}
 				if err = redraw(); err != nil {
 					return result, err
 				}
