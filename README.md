@@ -9,6 +9,7 @@ need, so they agree on how a caller's line behaves.
 | [`pacer`](pacer) | Simulates a modem line. Wraps a writer and delivers output at a chosen baud rate (300 to 115200 bps, 10 bits per character), counting UTF-8 sequences or CP437 bytes. Sound cues pass at full speed. |
 | [`ansi`](ansi) | DOS color attributes as SGR sequences, and stripping colors or all control sequences for callers without ANSI. |
 | [`cp437`](cp437) | Code page 437 to and from UTF-8, keeping ANSI sequences intact. |
+| [`wrap`](wrap) | Word wrapping by display width for UTF-8 text and CP437 bytes. Escape sequences take no room, long words split only when they must, and colors carry over to the next line. |
 | [`input`](input) | Decodes keys from escape sequences and SGR mouse reports (press, wheel, hover, drag, release) into one comparable `Key`. |
 | [`kitty`](kitty) | Kitty graphics: probes a caller's terminal without losing keystrokes typed meanwhile, and encodes images and PNG uploads. |
 | [`tap`](tap) | The complete-clip profile of the terminal audio protocol: capabilities, clip limits and the upload, play and delete sequences. |
