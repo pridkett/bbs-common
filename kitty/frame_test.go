@@ -80,7 +80,7 @@ func TestFrameResynchronizesAfterWriteFailure(t *testing.T) {
 	failedID := frame.uncertain[0]
 	var output string
 	got, err := frame.Present(img, where, nil, func(text string) error { output = text; return nil })
-	if err != nil || got.Kind != UpdateFull || !strings.Contains(output, Delete(failedID, "I", 0)) {
+	if err != nil || got.Kind != UpdateFull || !strings.HasPrefix(output, "\x1b\\"+Delete(failedID, "I", 0)) {
 		t.Fatalf("retry did not restore a full frame and clean up the interrupted ID: %+v, %v", got, err)
 	}
 	if err := frame.Close(sink); err != nil || frame.previous != nil || frame.base != 0 {
