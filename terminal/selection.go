@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"strings"
 	"time"
 
 	"github.com/mattn/go-runewidth"
 
+	"github.com/pridkett/bbs-common/kitty"
 	"github.com/pridkett/bbs-common/lightbar"
 )
 
@@ -56,6 +58,13 @@ type SelectionImage struct {
 	Row, Column int
 }
 
+// SelectionRaster places an opaque, mutable chart or panel over ANSI artwork.
+// Bounds uses zero-based terminal cells, like the canvas drawing methods.
+type SelectionRaster struct {
+	Image  *image.NRGBA
+	Bounds Rect
+}
+
 type SelectionOptions struct {
 	Title, Detail, Prompt string
 	Subtitle, ThirdTitle  string
@@ -71,6 +80,9 @@ type SelectionOptions struct {
 	Artwork               string
 	HeaderImage           func() (*KittyImage, error)    // Optional image for generated headings.
 	ArtworkImage          func() (SelectionImage, error) // Optional image, resolved after each full artwork redraw.
+	Raster                func(Profile) (SelectionRaster, error)
+	// InPlace handles a choice without leaving the screen and refreshes Raster.
+	InPlace func(key string) (handled bool, err error)
 	// Underlay is written after the screen is cleared on every full redraw,
 	// before artwork and choices: for example a Kitty image placed under the
 	// text. It is never rasterized for hotspot hit testing.
@@ -256,6 +268,7 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 		pageSize = layout.Height * columns
 		rows = rows[:0]
 		choiceRows = choiceRows[:0]
+		selected = 0
 		for i, choice := range o.Choices {
 			if section := o.Decorations[choice.Key].Section; section != nil && columns == 1 && pageSize > 1 && o.Hotspots == nil {
 				// Keep a section title with its first choice when the list pages.
@@ -304,10 +317,13 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 	const enableMouse = "\x1b[?1003h\x1b[?1006h"
 	const disableMouse = "\x1b[?1006l\x1b[?1003l"
 	var placedArt *KittyImage
+	var raster kitty.Frame
+	rasterDirty := true
 	alternate := o.PreserveScrollback && !c.NoANSI
 	defer func() {
 		result.Selected = o.Choices[selected].Key
 		if !writeFailed {
+			err = errors.Join(err, raster.Close(write))
 			restore := disableMouse
 			if placedArt != nil {
 				restore = placedArt.Delete() + restore
@@ -370,6 +386,8 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 	drawBackground := func() error {
 		clear(painted)
 		artworkFrame = nil
+		raster.Invalidate()
+		rasterDirty = true
 		if placedArt != nil {
 			if err := write(placedArt.Delete()); err != nil {
 				return err
@@ -446,6 +464,30 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 		return result, err
 	}
 	redraw := func() error {
+		if rasterDirty {
+			rasterDirty = false
+			art := SelectionRaster{}
+			if o.Raster != nil && !compact && !c.NoANSI {
+				var err error
+				art, err = o.Raster(c.Profile)
+				if err != nil {
+					return err
+				}
+			}
+			r := art.Bounds
+			if art.Image == nil || r.X < 0 || r.Y < 0 || r.Width < 1 || r.Height < 1 ||
+				r.X+r.Width > c.Profile.Cols || r.Y+r.Height > c.Profile.Rows {
+				if err := raster.Close(write); err != nil {
+					return err
+				}
+			} else {
+				where := kitty.FramePlacement{Col: r.X + 1, Row: r.Y + 1, Cols: r.Width, Rows: r.Height, Z: kitty.ZOverText,
+					CellPixels: image.Pt(c.Profile.CellWidth, c.Profile.CellHeight)}
+				if _, err := raster.Present(art.Image, where, nil, write); err != nil {
+					return err
+				}
+			}
+		}
 		if artworkScreen != nil {
 			h := o.Hotspots.hotspot(o.Choices[selected].Key)
 			frame := artworkScreen.frame(h)
@@ -534,6 +576,18 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 	}
 	if err = redraw(); err != nil {
 		return result, err
+	}
+	activate := func(key string) (bool, error) {
+		if o.InPlace == nil {
+			return false, nil
+		}
+		handled, err := o.InPlace(key)
+		if err != nil || !handled {
+			return handled, err
+		}
+		pending, status = "", baseStatus
+		rasterDirty = true
+		return true, redraw()
 	}
 	reflow := func() (bool, error) {
 		if !c.refreshProfile() {
@@ -634,6 +688,11 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 				}
 				continue
 			}
+			if handled, err := activate(key); err != nil {
+				return result, err
+			} else if handled {
+				continue
+			}
 			return SelectionResult{Key: key}, nil
 		case 8, 127:
 			invalidInput = false
@@ -701,7 +760,13 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 							}
 						} else if !mouse.Motion && mouse.Pressed && mouse.Button == 0 {
 							selected = index
-							return SelectionResult{Key: o.Choices[selected].Key}, nil
+							key := o.Choices[selected].Key
+							if handled, err := activate(key); err != nil {
+								return result, err
+							} else if handled {
+								continue
+							}
+							return SelectionResult{Key: key}, nil
 						}
 					}
 					continue
@@ -728,7 +793,13 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 						}
 						if mouse.Pressed && mouse.Button == 0 {
 							selected = index
-							return SelectionResult{Key: o.Choices[selected].Key}, nil
+							key := o.Choices[selected].Key
+							if handled, err := activate(key); err != nil {
+								return result, err
+							} else if handled {
+								continue
+							}
+							return SelectionResult{Key: key}, nil
 						}
 					}
 				}
@@ -792,6 +863,11 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 				}
 			}
 			if o.Immediate && exact && !longer {
+				if handled, err := activate(key); err != nil {
+					return result, err
+				} else if handled {
+					continue
+				}
 				return SelectionResult{Key: key}, nil
 			}
 			pending = key

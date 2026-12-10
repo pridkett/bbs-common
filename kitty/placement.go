@@ -52,7 +52,17 @@ type Placement struct {
 // String moves the cursor to the placement's cell and displays the image
 // there without moving the cursor afterwards.
 func (p Placement) String() string {
-	fields := []string{"a=p", "i=" + strconv.FormatUint(uint64(p.ImageID), 10)}
+	return p.cursor() + "\x1b_G" + strings.Join(append(p.options("a=p"), "C=1", "q=2"), ",") + "\x1b\\"
+}
+
+func (p Placement) draw(data []byte) string {
+	return p.cursor() + UploadPNG(data, append(p.options("a=T"), "f=100", "C=1", "q=2")...)
+}
+
+func (p Placement) cursor() string { return fmt.Sprintf("\x1b[%d;%dH", p.Row, p.Col) }
+
+func (p Placement) options(fields ...string) []string {
+	fields = append(fields, "i="+strconv.FormatUint(uint64(p.ImageID), 10))
 	if p.PlacementID != 0 {
 		fields = append(fields, "p="+strconv.FormatUint(uint64(p.PlacementID), 10))
 	}
@@ -65,8 +75,7 @@ func (p Placement) String() string {
 	if p.Z != 0 {
 		fields = append(fields, "z="+strconv.FormatInt(int64(p.Z), 10))
 	}
-	fields = append(fields, "C=1", "q=2")
-	return fmt.Sprintf("\x1b[%d;%dH\x1b_G%s\x1b\\", p.Row, p.Col, strings.Join(fields, ","))
+	return fields
 }
 
 // Remove deletes only this placement, keeping the image data for reuse.
