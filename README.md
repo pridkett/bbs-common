@@ -8,9 +8,10 @@ need, so they agree on how a caller's line behaves.
 | --- | --- |
 | [`pacer`](pacer) | Simulates a modem line. Wraps a writer and delivers output at a chosen baud rate (300 to 115200 bps, 10 bits per character), counting UTF-8 sequences or CP437 bytes. Sound cues pass at full speed. |
 | [`ansi`](ansi) | DOS color attributes as SGR sequences, and stripping colors or all control sequences for callers without ANSI. |
-| [`cp437`](cp437) | Code page 437 to and from UTF-8, keeping ANSI sequences intact. |
-| [`wrap`](wrap) | Word wrapping by display width for UTF-8 text and CP437 bytes. Escape sequences take no room, long words split only when they must, and colors carry over to the next line. |
-| [`input`](input) | Decodes keys from escape sequences and SGR mouse reports (press, wheel, hover, drag, release) into one comparable `Key`. |
+| [`cp437`](cp437) | Decodes legacy code page 437 bytes (original art, help files, old saves and DOS doors) to UTF-8, keeping ANSI sequences intact. Text is UTF-8 everywhere else. |
+| [`cells`](cells) | Display width for UTF-8 text: `Width`, `Truncate`, `PadLeft`, `PadRight`, `Center`, `Fit`. Box drawing is one cell, wide characters two, escape sequences none. Use it instead of `len` for columns. |
+| [`wrap`](wrap) | Word wrapping of UTF-8 text by display width. Escape sequences take no room, long words split only when they must, and colors carry over to the next line. |
+| [`input`](input) | Decodes keys from escape sequences and SGR mouse reports (press, wheel, hover, drag, release) into one comparable `Key`; a typed character is its Unicode code point. |
 | [`lightbar`](lightbar) | The navigation model behind lightbar menus: arrows, Tab, Home/End, paging, multiple columns, headings and disabled rows the bar skips, mouse hit-testing, multi-character shortcuts and the `[K]` hotkey marker. It draws nothing, so each program keeps its own look. |
 | [`terminal`](terminal) | A full-screen toolkit on one caller's connection: `Console` with line and hotkey input, lightbar menus over ANSI artwork with mouse hotspots, modal forms (text, secret and choice fields with validation), boxed dialogs (`Dialog`, `Confirm`, `Alert`), a cell `Canvas` with panels and themes, a message editor and MCI/pipe-code rendering. Every widget falls back to plain lines for callers without ANSI. |
 | [`kitty`](kitty) | Kitty graphics: probes a caller's terminal without losing keystrokes typed meanwhile, and encodes images and PNG uploads. |

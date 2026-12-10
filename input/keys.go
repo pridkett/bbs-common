@@ -1,10 +1,13 @@
 // Package input decodes what a caller's terminal sends: named keys from
-// escape sequences and SGR mouse reports. A Key carries an ordinary byte, a
+// escape sequences and SGR mouse reports. A Key carries a typed character, a
 // named key or a whole mouse event in one comparable value, so programs can
 // queue and push back input without side tables.
 package input
 
-// Key is a byte (0-255), a named key or a mouse event.
+import "unicode"
+
+// Key is a Unicode character (0 to unicode.MaxRune), a named key (above
+// the Unicode range) or a mouse event (negative).
 type Key int
 
 // KeyNone is decoded input that produces no key, such as an unsupported
@@ -17,7 +20,8 @@ const (
 	KeyEnter     Key = 13
 	KeyEsc       Key = 27
 
-	KeyUp Key = 0x100 + iota
+	// Named keys sit above every Unicode character.
+	KeyUp Key = unicode.MaxRune + 1 + iota
 	KeyDown
 	KeyRight
 	KeyLeft
@@ -41,13 +45,32 @@ const (
 	KeyUnknown
 )
 
-// IsByte reports whether k is an ordinary character.
+// IsRune reports whether k is a typed character rather than a named key or
+// a mouse event.
+func (k Key) IsRune() bool { return k >= 0 && k <= unicode.MaxRune }
+
+// Rune returns the character k carries, or -1 when k is
+// not a character.
+func (k Key) Rune() rune {
+	if !k.IsRune() {
+		return -1
+	}
+	return rune(k)
+}
+
+// IsByte reports whether k is a character below 0x100.
+//
+// Deprecated: keys carry Unicode characters; use IsRune. Characters 0x80
+// to 0xff are Latin-1, not CP437.
 func (k Key) IsByte() bool { return k >= 0 && k < 0x100 }
 
-// Upper folds ASCII letters to upper case.
+// Upper folds a character to upper case.
 func (k Key) Upper() Key {
 	if k >= 'a' && k <= 'z' {
 		return k - 32
+	}
+	if k.IsRune() && k >= 0x80 {
+		return Key(unicode.ToUpper(rune(k)))
 	}
 	return k
 }

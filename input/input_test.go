@@ -1,6 +1,9 @@
 package input
 
-import "testing"
+import (
+	"testing"
+	"unicode"
+)
 
 func TestCSIKey(t *testing.T) {
 	for seq, want := range map[string]Key{"A": KeyUp, "5~": KeyPgUp, "Z": KeyBackTab, "P": KeyF1, "99~": KeyUnknown} {
@@ -44,5 +47,22 @@ func TestSGRMouseKeys(t *testing.T) {
 	}
 	if e, ok := ParseSGRMouse([]byte("[<32;3;4M")); !ok || !e.Motion || !e.Pressed {
 		t.Fatalf("event = %+v", e)
+	}
+}
+
+func TestKeysCarryRunes(t *testing.T) {
+	for _, r := range []rune{'a', 'é', '─', '日', unicode.MaxRune} {
+		k := Key(r)
+		if !k.IsRune() || k.Rune() != r {
+			t.Errorf("Key(%q): IsRune %v Rune %q", r, k.IsRune(), k.Rune())
+		}
+	}
+	for _, k := range []Key{KeyUp, KeyF10, KeyUnknown, KeyNone, MouseKey(0, 3, 4)} {
+		if k.IsRune() {
+			t.Errorf("key %d reads as a character", k)
+		}
+	}
+	if Key('é').Upper() != Key('É') || Key('q').Upper() != 'Q' || KeyUp.Upper() != KeyUp {
+		t.Error("Upper")
 	}
 }
