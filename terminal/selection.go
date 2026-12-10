@@ -488,14 +488,13 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 				}
 			}
 			r := art.Bounds
-			if art.Image == nil || r.X < 0 || r.Y < 0 || r.Width < 1 || r.Height < 1 ||
-				r.X+r.Width > c.Profile.Cols || r.Y+r.Height > c.Profile.Rows {
+			cells := image.Rectangle{Min: image.Pt(r.X+1, r.Y+1), Max: image.Pt(r.X+r.Width+1, r.Y+r.Height+1)}
+			where, fits := c.Profile.KittyViewport().FramePlacement(cells, kitty.ZOverText)
+			if art.Image == nil || !fits {
 				if err := raster.Close(write); err != nil {
 					return err
 				}
 			} else {
-				where := kitty.FramePlacement{Col: r.X + 1, Row: r.Y + 1, Cols: r.Width, Rows: r.Height, Z: kitty.ZOverText,
-					CellPixels: image.Pt(c.Profile.CellWidth, c.Profile.CellHeight)}
 				if _, err := raster.Present(art.Image, where, nil, write); err != nil {
 					return err
 				}
