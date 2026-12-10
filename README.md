@@ -11,6 +11,7 @@ need, so they agree on how a caller's line behaves.
 | [`cp437`](cp437) | Code page 437 to and from UTF-8, keeping ANSI sequences intact. |
 | [`wrap`](wrap) | Word wrapping by display width for UTF-8 text and CP437 bytes. Escape sequences take no room, long words split only when they must, and colors carry over to the next line. |
 | [`input`](input) | Decodes keys from escape sequences and SGR mouse reports (press, wheel, hover, drag, release) into one comparable `Key`. |
+| [`lightbar`](lightbar) | The navigation model behind lightbar menus: arrows, Tab, Home/End, paging, multiple columns, headings and disabled rows the bar skips, mouse hit-testing, multi-character shortcuts and the `[K]` hotkey marker. It draws nothing, so each program keeps its own look. |
 | [`kitty`](kitty) | Kitty graphics: probes a caller's terminal without losing keystrokes typed meanwhile, and encodes images and PNG uploads. |
 | [`tap`](tap) | The complete-clip profile of the terminal audio protocol: capabilities, clip limits and the upload, play and delete sequences. |
 | [`doorctx`](doorctx) | The launch context a BBS hands a door game: caller, time left, terminal size, Kitty, audio and simulated baud rate. |
@@ -32,7 +33,7 @@ out := pacer.New(context.Background(), os.Stdout, pacer.Bytes)
 out.SetBaudRate(c.BaudRate)
 ```
 
-Lightbars and other widgets are planned next.
+Drawn widgets (boxes, dialogs, forms) are planned next.
 
 ## License
 
