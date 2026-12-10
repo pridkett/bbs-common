@@ -75,6 +75,7 @@ func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.
 		return FrameUpdate{Kind: kind}, nil
 	}
 	var out strings.Builder
+	f.abortPending(&out)
 	var newIDs []uint32
 	var replacement []framePatch
 	for _, box := range boxes {
@@ -109,9 +110,6 @@ func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.
 			replacement = append(replacement, p)
 		}
 	}
-	for _, id := range f.uncertain {
-		out.WriteString(Delete(id, "I", 0))
-	}
 	if err := send(out.String()); err != nil {
 		// A write may have reached the terminal in part. Rebuild from a
 		// full image on retry and retain the IDs for cleanup.
@@ -135,14 +133,12 @@ func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.
 // Close removes this frame's images, including any interrupted uploads.
 func (f *Frame) Close(send func(string) error) error {
 	var out strings.Builder
+	f.abortPending(&out)
 	for _, p := range f.patches {
 		out.WriteString(Delete(p.id, "I", 0))
 	}
 	if f.base != 0 {
 		out.WriteString(Delete(f.base, "I", 0))
-	}
-	for _, id := range f.uncertain {
-		out.WriteString(Delete(id, "I", 0))
 	}
 	if out.Len() > 0 {
 		if err := send(out.String()); err != nil {
@@ -151,6 +147,17 @@ func (f *Frame) Close(send func(string) error) error {
 	}
 	*f = Frame{}
 	return nil
+}
+
+func (f *Frame) abortPending(out *strings.Builder) {
+	if len(f.uncertain) == 0 {
+		return
+	}
+	// The prior write may have stopped inside an APC or a chunked upload.
+	out.WriteString("\x1b\\")
+	for _, id := range f.uncertain {
+		out.WriteString(Delete(id, "I", 0))
+	}
 }
 
 func (f *Frame) plan(next *image.NRGBA, where FramePlacement, damage []image.Rectangle) (UpdateKind, []image.Rectangle) {
