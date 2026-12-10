@@ -21,10 +21,12 @@ func Query(id uint32) string {
 }
 
 // ParseReply reads the payload of a graphics reply, the text between "ESC _ G"
-// and the string terminator, such as "i=31;OK". ok reports whether the
-// terminal accepted the request with that ID.
+// and the string terminator, such as "i=31;OK" or kitty's "i=31,r=1;OK" for
+// a frame command. ok reports whether the terminal accepted the request with
+// that ID.
 func ParseReply(payload string) (id uint32, ok, valid bool) {
 	header, status, found := strings.Cut(payload, ";")
+	header, _, _ = strings.Cut(header, ",")
 	raw, isID := strings.CutPrefix(header, "i=")
 	if !found || !isID {
 		return 0, false, false

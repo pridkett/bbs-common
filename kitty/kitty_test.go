@@ -16,6 +16,7 @@ func TestQueryAndParseReply(t *testing.T) {
 		ok, valid bool
 	}{
 		{"i=31;OK", 31, true, true},
+		{"i=12,r=1;OK", 12, true, true},
 		{"i=7;EINVAL:bad format", 7, false, true},
 		{"i=x;OK", 0, false, false},
 		{"OK", 0, false, false},
