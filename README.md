@@ -14,7 +14,7 @@ need, so they agree on how a caller's line behaves.
 | [`input`](input) | Decodes keys from escape sequences and SGR mouse reports (press, wheel, hover, drag, release) into one comparable `Key`; a typed character is its Unicode code point. |
 | [`lightbar`](lightbar) | The navigation model behind lightbar menus: arrows, Tab, Home/End, paging, multiple columns, headings and disabled rows the bar skips, mouse hit-testing, multi-character shortcuts and the `[K]` hotkey marker. It draws nothing, so each program keeps its own look. |
 | [`terminal`](terminal) | A full-screen toolkit on one caller's connection: `Console` with line and hotkey input, lightbar menus over ANSI artwork with mouse hotspots, modal forms (text, secret and choice fields with validation), boxed dialogs (`Dialog`, `Confirm`, `Alert`), a cell `Canvas` with panels and themes, a message editor and MCI/pipe-code rendering. Every widget falls back to plain lines for callers without ANSI. |
-| [`kitty`](kitty) | Kitty graphics: probes a caller's terminal without losing keystrokes typed meanwhile, and encodes images and PNG uploads. |
+| [`kitty`](kitty) | Probes a caller's terminal without losing keystrokes and provides [viewport geometry, image placement, and incremental frame updates](#kitty-graphics). |
 | [`tap`](tap) | The complete-clip profile of the terminal audio protocol: capabilities, clip limits and the upload, play and delete sequences. |
 | [`doorctx`](doorctx) | The launch context a BBS hands a door game: caller, time left, terminal size, Kitty, audio and simulated baud rate. |
 
@@ -35,7 +35,73 @@ out := pacer.New(context.Background(), os.Stdout, pacer.Bytes)
 out.SetBaudRate(c.BaudRate)
 ```
 
-Drawn widgets (boxes, dialogs, forms) are planned next.
+## Kitty graphics
+
+### Choose the drawing geometry
+
+Create a `kitty.Viewport` with `NewViewport` from the drawable grid's cell count
+and reported total pixel size. Pass `image.Point{}` if the pixel size is unknown.
+The viewport then supplies a logical 8×16 raster per cell and marks it as estimated.
+Use `terminal.Profile.KittyViewport()` when the profile supplies the cell and pixel
+dimensions. If the session reports the total pixel size directly, pass that to
+`NewViewport` to preserve any remainder from division by the cell count.
+
+For a responsive screen, lay out and draw against `viewport.Pixels` or use
+`CellBox` for the device pixel rectangle of a particular cell region. For fixed
+art or a game with a virtual resolution, `Fit` centers the source raster in the
+cell region and preserves its aspect ratio subject to whole-pixel rounding.
+Paint `Mapping.Destination` and use the same `Mapping` for pointer input. A game
+can handle camera movement in its own source coordinates.
+
+Viewport cell rectangles are one-based with exclusive maximum edges. For a
+zero-based `terminal.Rect`, add one to both corners when converting it to a viewport
+rectangle. Pixel rectangles are zero-based in the terminal. For a frame starting
+away from the terminal origin, subtract the minimum corner returned by `CellBox`
+from the fitted destination before drawing. Paint any margins into the raster as well.
+
+```go
+viewport := kitty.NewViewport(image.Pt(80, 25), image.Pt(800, 400))
+screen := image.Rect(1, 1, 81, 26)
+source := image.Rect(0, 0, 640, 350)
+mapping, fits := viewport.Fit(source, screen)
+if fits {
+    // Draw source into mapping.Destination.
+    pixel, onScreen := viewport.CellCenter(40, 13) // e.g. an SGR mouse report
+    if onScreen {
+        point, onImage := mapping.SourceAt(pixel)
+        if onImage {
+            fmt.Println(point) // (316,175)
+        }
+    }
+}
+```
+
+`SourceAt` rejects clicks in the margins. Build a new viewport and mapping after a
+resize so drawing and hit testing use the same geometry.
+
+### Present a frame
+
+For an opaque, zero-origin `image.NRGBA` covering a rectangle of cells, obtain a
+placement with `viewport.FramePlacement(cells, z)`. Keep one `kitty.Frame` per
+presented surface on the session's output goroutine. Call
+`frame.Present(next, placement, damage, send)` with `damage == nil` to compare
+against the previous submitted raster. To supply damage yourself, use frame-local
+pixel rectangles covering every changed pixel. When a focus marker moves, include
+both the area it left and the area it entered.
+
+`Frame` selects between several patches, one bounding patch, and a full replacement
+using estimated cost. Patches require measured, uniform cell dimensions and a
+raster that maps to those cells 1:1. First presentations and changes in geometry
+send a full frame. Estimated geometry and fractional cell dimensions also use full
+replacements when pixels change. `FrameUpdate.Bytes` counts the Kitty command
+bytes submitted before transport compression. Measure client-visible latency
+separately.
+
+Call `frame.Invalidate()` if an external clear or terminal screen change makes the
+next presentation require a full refresh. Call `frame.Close(send)` before leaving
+the Kitty screen to release its images. See the
+[shared Kitty graphics roadmap](https://github.com/pridkett/bbs-common/issues/7)
+for retained image lifetimes, modal layers, and animation work.
 
 ## License
 
