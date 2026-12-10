@@ -1,0 +1,316 @@
+package kitty
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
+	"math/rand/v2"
+	"strings"
+)
+
+// FramePlacement positions an opaque raster in terminal cells. CellPixels is
+// the physical size of a cell, when known. Patches require a 1:1 pixel mapping.
+type FramePlacement struct {
+	Col, Row, Cols, Rows int
+	CellPixels           image.Point
+	Z                    int32
+}
+
+type UpdateKind string
+
+const (
+	UpdateNone     UpdateKind = "none"
+	UpdateMultiple UpdateKind = "multiple"
+	UpdateSingle   UpdateKind = "single"
+	UpdateFull     UpdateKind = "full"
+)
+
+// FrameUpdate describes a successful presentation. Bytes counts the actual
+// escape sequences and image data written, before transport compression.
+type FrameUpdate struct {
+	Kind       UpdateKind
+	Bytes      int
+	Rectangles int
+}
+
+type framePatch struct {
+	bounds image.Rectangle
+	id     uint32
+}
+
+// Frame owns a raster and its Kitty placements on one connection. Use it on
+// the connection's output goroutine and close it before leaving the screen.
+type Frame struct {
+	placement FramePlacement
+	previous  *image.NRGBA
+	base      uint32
+	patches   []framePatch
+	uncertain []uint32
+}
+
+// Invalidate requests a complete refresh on the next presentation.
+func (f *Frame) Invalidate() { f.previous = nil }
+
+const (
+	// A cap limits terminal image state and the number of encoders per update.
+	maxFramePatches = 16
+	// This estimates per-image costs in pixel units for the strategy decision.
+	// The chosen rectangles are the only ones encoded.
+	patchCost = 512
+)
+
+// Present sends the cheapest estimated opaque update. With nil damage it
+// finds changed cells by comparing next to the previous frame. Otherwise all
+// changes must be inside damage. The first frame and any new geometry use a
+// full image. next may be reused by the caller after Present returns.
+func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.Rectangle, send func(string) error) (FrameUpdate, error) {
+	if next == nil || next.Rect.Empty() || next.Rect.Min != (image.Point{}) ||
+		where.Col < 1 || where.Row < 1 || where.Cols < 1 || where.Rows < 1 {
+		return FrameUpdate{}, fmt.Errorf("invalid Kitty frame or placement")
+	}
+	kind, boxes := f.plan(next, where, damage)
+	if kind == UpdateNone {
+		return FrameUpdate{Kind: kind}, nil
+	}
+	var out strings.Builder
+	var newIDs []uint32
+	var replacement []framePatch
+	for _, box := range boxes {
+		var data bytes.Buffer
+		if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&data, next.SubImage(box)); err != nil {
+			return FrameUpdate{}, err
+		}
+		// Use the same random image ID range as the door screen. IDs are
+		// per raster update, including when boxes contain identical pixels.
+		id := rand.Uint32()>>1 | 1<<30
+		newIDs = append(newIDs, id)
+		p := Placement{ImageID: id, PlacementID: 1, Col: where.Col, Row: where.Row, Cols: where.Cols, Rows: where.Rows, Z: where.Z}
+		if kind != UpdateFull {
+			cell := where.CellPixels
+			p.Col += box.Min.X / cell.X
+			p.Row += box.Min.Y / cell.Y
+			p.Cols, p.Rows = box.Dx()/cell.X, box.Dy()/cell.Y
+			p.Z++
+			replacement = append(replacement, framePatch{bounds: box, id: id})
+		}
+		// A combined upload and placement works with clients that only
+		// implement the baseline display command.
+		out.WriteString(p.draw(data.Bytes()))
+	}
+	if kind == UpdateFull && f.base != 0 {
+		out.WriteString(Delete(f.base, "I", 0))
+	}
+	for _, p := range f.patches {
+		if kind == UpdateFull || intersects(p.bounds, boxes) {
+			out.WriteString(Delete(p.id, "I", 0))
+		} else {
+			replacement = append(replacement, p)
+		}
+	}
+	for _, id := range f.uncertain {
+		out.WriteString(Delete(id, "I", 0))
+	}
+	if err := send(out.String()); err != nil {
+		// A write may have reached the terminal in part. Rebuild from a
+		// full image on retry and retain the IDs for cleanup.
+		f.uncertain = append(f.uncertain, newIDs...)
+		return FrameUpdate{}, err
+	}
+	f.uncertain = nil
+	f.placement, f.patches = where, replacement
+	if kind == UpdateFull {
+		f.base = newIDs[0]
+		if f.previous == nil || f.previous.Rect != next.Rect {
+			f.previous = image.NewNRGBA(next.Rect)
+		}
+	}
+	for _, box := range boxes {
+		draw.Draw(f.previous, box, next, box.Min, draw.Src)
+	}
+	return FrameUpdate{Kind: kind, Bytes: out.Len(), Rectangles: len(boxes)}, nil
+}
+
+// Close removes this frame's images, including any interrupted uploads.
+func (f *Frame) Close(send func(string) error) error {
+	var out strings.Builder
+	for _, p := range f.patches {
+		out.WriteString(Delete(p.id, "I", 0))
+	}
+	if f.base != 0 {
+		out.WriteString(Delete(f.base, "I", 0))
+	}
+	for _, id := range f.uncertain {
+		out.WriteString(Delete(id, "I", 0))
+	}
+	if out.Len() > 0 {
+		if err := send(out.String()); err != nil {
+			return err
+		}
+	}
+	*f = Frame{}
+	return nil
+}
+
+func (f *Frame) plan(next *image.NRGBA, where FramePlacement, damage []image.Rectangle) (UpdateKind, []image.Rectangle) {
+	full := []image.Rectangle{next.Rect}
+	if f.previous == nil || next.Rect != f.previous.Rect || where != f.placement || len(f.uncertain) != 0 {
+		return UpdateFull, full
+	}
+	cell := where.CellPixels
+	if cell.X <= 0 || cell.Y <= 0 || next.Rect.Size() != image.Pt(where.Cols*cell.X, where.Rows*cell.Y) {
+		if !pixelsChanged(f.previous, next, next.Rect) {
+			return UpdateNone, nil
+		}
+		return UpdateFull, full
+	}
+	grid := image.NewAlpha(image.Rect(0, 0, where.Cols, where.Rows))
+	cellBounds := func(r image.Rectangle) image.Rectangle {
+		return image.Rect(r.Min.X/cell.X, r.Min.Y/cell.Y, (r.Max.X+cell.X-1)/cell.X, (r.Max.Y+cell.Y-1)/cell.Y)
+	}
+	mark := func(r image.Rectangle) {
+		draw.Draw(grid, cellBounds(r), image.Opaque, image.Point{}, draw.Src)
+	}
+	if damage == nil {
+		for y := 0; y < next.Rect.Max.Y; y += cell.Y {
+			strip := image.Rect(0, y, next.Rect.Max.X, y+cell.Y)
+			if !pixelsChanged(f.previous, next, strip) {
+				continue
+			}
+			for x := 0; x < next.Rect.Max.X; x += cell.X {
+				r := image.Rect(x, y, x+cell.X, y+cell.Y)
+				if pixelsChanged(f.previous, next, r) {
+					grid.Pix[grid.PixOffset(x/cell.X, y/cell.Y)] = 255
+				}
+			}
+		}
+	} else {
+		for _, r := range damage {
+			r = r.Intersect(next.Rect)
+			if !r.Empty() && pixelsChanged(f.previous, next, r) {
+				mark(r)
+			}
+		}
+	}
+
+	// Some clients store only one image per cell. A prior patch must be
+	// fully covered by its replacements before its ID can be released.
+	for _, p := range f.patches {
+		if anyMarked(grid, cellBounds(p.bounds)) {
+			mark(p.bounds)
+		}
+	}
+	single, multiple := patchRectangles(grid, cell)
+	if single.Empty() {
+		return UpdateNone, nil
+	}
+	// A bounding box can extend into old patches that the cell mask missed.
+	for {
+		before := single
+		for _, p := range f.patches {
+			if single.Overlaps(p.bounds) {
+				single = single.Union(p.bounds)
+			}
+		}
+		if single == before {
+			break
+		}
+	}
+	fullCost := next.Rect.Dx()*next.Rect.Dy() + patchCost
+	singleBox := []image.Rectangle{single}
+	kind, boxes, cost := UpdateFull, full, fullCost
+	if f.fitsPatchBudget(singleBox) && areaCost(singleBox) < cost {
+		kind, boxes, cost = UpdateSingle, singleBox, areaCost(singleBox)
+	}
+	if len(multiple) > 1 && f.fitsPatchBudget(multiple) && areaCost(multiple) < cost {
+		kind, boxes = UpdateMultiple, multiple
+	}
+	return kind, boxes
+}
+
+func (f *Frame) fitsPatchBudget(boxes []image.Rectangle) bool {
+	count := len(boxes)
+	for _, p := range f.patches {
+		if !intersects(p.bounds, boxes) {
+			count++
+		}
+	}
+	return count <= maxFramePatches
+}
+
+func intersects(r image.Rectangle, boxes []image.Rectangle) bool {
+	for _, box := range boxes {
+		if r.Overlaps(box) {
+			return true
+		}
+	}
+	return false
+}
+
+func areaCost(boxes []image.Rectangle) int {
+	cost := 0
+	for _, box := range boxes {
+		cost += box.Dx()*box.Dy() + patchCost
+	}
+	return cost
+}
+
+func pixelsChanged(a, b *image.NRGBA, rect image.Rectangle) bool {
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		i, j, n := a.PixOffset(rect.Min.X, y), b.PixOffset(rect.Min.X, y), rect.Dx()*4
+		if !bytes.Equal(a.Pix[i:i+n], b.Pix[j:j+n]) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyMarked(grid *image.Alpha, r image.Rectangle) bool {
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		start := grid.PixOffset(r.Min.X, y)
+		if bytes.IndexByte(grid.Pix[start:start+r.Dx()], 255) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func patchRectangles(grid *image.Alpha, cell image.Point) (image.Rectangle, []image.Rectangle) {
+	var union image.Rectangle
+	var boxes []image.Rectangle
+	for y := 0; y < grid.Rect.Max.Y; y++ {
+		row := grid.Pix[grid.PixOffset(0, y):][:grid.Rect.Max.X]
+		for start := 0; start < len(row); {
+			offset := bytes.IndexByte(row[start:], 255)
+			if offset < 0 {
+				break
+			}
+			start += offset
+			end := bytes.IndexByte(row[start:], 0)
+			if end < 0 {
+				end = len(row) - start
+			}
+			end += start
+			r := image.Rect(start*cell.X, y*cell.Y, end*cell.X, (y+1)*cell.Y)
+			union = union.Union(r)
+			// Keep counting the bounding box after the patch budget is lost.
+			if len(boxes) <= maxFramePatches {
+				match := -1
+				for i, box := range boxes {
+					if box.Max.Y == r.Min.Y && box.Min.X == r.Min.X && box.Max.X == r.Max.X {
+						match = i
+						break
+					}
+				}
+				if match >= 0 {
+					boxes[match].Max.Y = r.Max.Y
+				} else {
+					boxes = append(boxes, r)
+				}
+			}
+			start = end
+		}
+	}
+	return union, boxes
+}
