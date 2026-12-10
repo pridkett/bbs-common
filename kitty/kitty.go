@@ -98,3 +98,6 @@ func (i *Image) AtSize(row, col, cols, rows int) string {
 
 // Delete removes this image from the terminal and frees its data.
 func (i *Image) Delete() string { return i.hide }
+
+// Size is the image's default footprint in cells.
+func (i *Image) Size() (cols, rows int) { return i.cols, i.rows }

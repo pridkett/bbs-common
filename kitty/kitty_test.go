@@ -45,6 +45,9 @@ func TestImagePlacement(t *testing.T) {
 	if got := img.At(3, 5); !strings.HasPrefix(got, "\x1b[3;5H\x1b_Gc=4,r=2,") || !strings.Contains(got, "i=12") {
 		t.Fatalf("At = %.60q", got)
 	}
+	if cols, rows := img.Size(); cols != 4 || rows != 2 {
+		t.Fatalf("Size = %d, %d", cols, rows)
+	}
 	if img.Delete() != Delete(12, "I", 0) {
 		t.Fatal("Delete does not free the image")
 	}
