@@ -1,0 +1,38 @@
+# bbs-common
+
+Go building blocks for bulletin board systems and door games that run on
+modern terminals: the plumbing that a BBS and the games it launches both
+need, so they agree on how a caller's line behaves.
+
+| Package | What it does |
+| --- | --- |
+| [`pacer`](pacer) | Simulates a modem line. Wraps a writer and delivers output at a chosen baud rate (300 to 115200 bps, 10 bits per character), counting UTF-8 sequences or CP437 bytes. Sound cues pass at full speed. |
+| [`ansi`](ansi) | DOS color attributes as SGR sequences, and stripping colors or all control sequences for callers without ANSI. |
+| [`cp437`](cp437) | Code page 437 to and from UTF-8, keeping ANSI sequences intact. |
+| [`input`](input) | Decodes keys from escape sequences and SGR mouse reports (press, wheel, hover, drag, release) into one comparable `Key`. |
+| [`kitty`](kitty) | Kitty graphics: probes a caller's terminal without losing keystrokes typed meanwhile, and encodes images and PNG uploads. |
+| [`tap`](tap) | The complete-clip profile of the terminal audio protocol: capabilities, clip limits and the upload, play and delete sequences. |
+| [`doorctx`](doorctx) | The launch context a BBS hands a door game: caller, time left, terminal size, Kitty, audio and simulated baud rate. |
+
+```go
+line := pacer.New(ctx, conn, pacer.UTF8)
+line.SetBaudRate(2400)
+fmt.Fprint(line, ansi.Attribute(0x1e)+"Welcome to the board!"+ansi.Reset)
+```
+
+A door game reads its launch context and paces its own output:
+
+```go
+c, err := doorctx.Load()
+if err != nil {
+	log.Fatal(err)
+}
+out := pacer.New(context.Background(), os.Stdout, pacer.Bytes)
+out.SetBaudRate(c.BaudRate)
+```
+
+Lightbars and other widgets are planned next.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
