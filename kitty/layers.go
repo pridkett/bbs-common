@@ -56,7 +56,7 @@ func (f *Frame) PresentLayers(base *image.NRGBA, where FramePlacement, layers []
 		return err
 	}
 	write := caps.writer(send)
-	if !caps.StackedAlpha || !where.mapsPixels(base.Bounds().Size()) || where.Z > math.MaxInt32-2 {
+	if !caps.StackedAlpha || !where.MapsPixels(base.Bounds().Size()) || where.Z > math.MaxInt32-2 {
 		composed := image.NewNRGBA(base.Bounds())
 		Compose(composed, base, layers...)
 		_, err := f.Present(composed, where, nil, write)
@@ -65,7 +65,7 @@ func (f *Frame) PresentLayers(base *image.NRGBA, where FramePlacement, layers []
 
 	art := image.NewNRGBA(base.Bounds())
 	Compose(art, nil, layers...)
-	_, err := f.present(base, where, nil, art, write)
+	_, err := f.present(base, where, nil, art, 0, write)
 	return err
 }
 

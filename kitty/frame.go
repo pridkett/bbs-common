@@ -17,7 +17,8 @@ type FramePlacement struct {
 	Z                    int32
 }
 
-func (p FramePlacement) mapsPixels(size image.Point) bool {
+// MapsPixels reports whether the raster has a one-to-one cell placement.
+func (p FramePlacement) MapsPixels(size image.Point) bool {
 	return p.CellPixels.X > 0 && p.CellPixels.Y > 0 &&
 		size == image.Pt(p.Cols*p.CellPixels.X, p.Rows*p.CellPixels.Y)
 }
@@ -26,6 +27,7 @@ type UpdateKind string
 
 const (
 	UpdateNone     UpdateKind = "none"
+	UpdateSkipped  UpdateKind = "skipped"
 	UpdateMultiple UpdateKind = "multiple"
 	UpdateSingle   UpdateKind = "single"
 	UpdateFull     UpdateKind = "full"
@@ -71,15 +73,32 @@ const (
 // changes must be inside damage. The first frame and any new geometry use a
 // full image. next may be reused by the caller after Present returns.
 func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.Rectangle, send func(string) error) (FrameUpdate, error) {
-	return f.present(next, where, damage, nil, send)
+	return f.present(next, where, damage, nil, 0, send)
 }
 
-func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.Rectangle, overlay *image.NRGBA, send func(string) error) (FrameUpdate, error) {
+// PresentPatches submits an optional update within maxBytes of Kitty wire data.
+// If a full frame is needed, a modal overlay is active, or the encoded patches
+// exceed the budget, UpdateSkipped leaves both the frame and terminal untouched.
+// The caller may then discard its tentative changes. Damage follows Present.
+func (f *Frame) PresentPatches(next *image.NRGBA, where FramePlacement, damage []image.Rectangle, maxBytes int, send func(string) error) (FrameUpdate, error) {
+	if maxBytes <= 0 {
+		return FrameUpdate{}, fmt.Errorf("Kitty patch budget must be positive")
+	}
+	return f.present(next, where, damage, nil, maxBytes, send)
+}
+
+func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.Rectangle, overlay *image.NRGBA, maxPatchBytes int, send func(string) error) (FrameUpdate, error) {
 	if next == nil || next.Rect.Empty() || next.Rect.Min != (image.Point{}) ||
 		where.Col < 1 || where.Row < 1 || where.Cols < 1 || where.Rows < 1 {
 		return FrameUpdate{}, fmt.Errorf("invalid Kitty frame or placement")
 	}
+	if maxPatchBytes > 0 && (f.overlay != 0 || !where.MapsPixels(next.Rect.Size())) {
+		return FrameUpdate{Kind: UpdateSkipped}, nil
+	}
 	kind, boxes := f.plan(next, where, damage)
+	if maxPatchBytes > 0 && kind == UpdateFull {
+		return FrameUpdate{Kind: UpdateSkipped}, nil
+	}
 	if kind == UpdateNone && f.overlay == 0 && overlay == nil {
 		return FrameUpdate{Kind: kind}, nil
 	}
@@ -108,6 +127,9 @@ func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.
 		// A combined upload and placement works with clients that only
 		// implement the baseline display command.
 		out.WriteString(p.draw(data))
+		if maxPatchBytes > 0 && out.Len() > maxPatchBytes {
+			return FrameUpdate{Kind: UpdateSkipped}, nil
+		}
 	}
 	var overlayID uint32
 	if overlay != nil {
@@ -132,6 +154,9 @@ func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.
 	}
 	if f.overlay != 0 {
 		out.WriteString(Delete(f.overlay, "I", 0))
+	}
+	if maxPatchBytes > 0 && out.Len() > maxPatchBytes {
+		return FrameUpdate{Kind: UpdateSkipped}, nil
 	}
 	if err := send(out.String()); err != nil {
 		// A write may have reached the terminal in part. Rebuild from a
@@ -196,7 +221,7 @@ func (f *Frame) plan(next *image.NRGBA, where FramePlacement, damage []image.Rec
 		return UpdateFull, full
 	}
 	cell := where.CellPixels
-	if !where.mapsPixels(next.Rect.Size()) {
+	if !where.MapsPixels(next.Rect.Size()) {
 		if !pixelsChanged(f.previous, next, next.Rect) {
 			return UpdateNone, nil
 		}
