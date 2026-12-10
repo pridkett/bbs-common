@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/mattn/go-runewidth"
+
+	"github.com/pridkett/bbs-common/lightbar"
 )
 
 // SelectionLayout reserves a rectangle plus two footer/status rows in an ANSI
@@ -110,14 +112,7 @@ func validateShortcuts(codes []string) error {
 	return nil
 }
 func shortcutMatch(prefix string, codes []string) (exact, longer bool) {
-	for _, code := range codes {
-		if code == prefix {
-			exact = true
-		} else if strings.HasPrefix(code, prefix) {
-			longer = true
-		}
-	}
-	return
+	return lightbar.Match(prefix, codes)
 }
 
 // Shortcut supports the legacy multi-character command concept. An exact
@@ -280,6 +275,15 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 			status = baseStatus
 		}
 		return nil
+	}
+	// bar is the lightbar over the laid-out rows; section headings cannot
+	// hold it.
+	bar := func() *lightbar.Bar {
+		selectable := make([]bool, len(rows))
+		for i, row := range rows {
+			selectable[i] = row.choice >= 0
+		}
+		return &lightbar.Bar{Selectable: selectable, Height: layout.Height, Columns: columns, Wrap: true, Selected: choiceRows[selected]}
 	}
 	if err = configure(o.Initial); err != nil {
 		return result, err
@@ -695,14 +699,9 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 				}
 				// Hovering a visible choice moves the lightbar; a plain left
 				// press activates it. Reports elsewhere do not affect selection.
-				if mouse.Column >= layout.Column && mouse.Column < layout.Column+layout.Width &&
-					mouse.Row >= layout.Row && mouse.Row < layout.Row+layout.Height {
-					column := (mouse.Column - layout.Column) / (cellWidth + 2)
-					if column >= columns || (mouse.Column-layout.Column)%(cellWidth+2) >= cellWidth {
-						continue
-					}
-					i := choiceRows[selected]/pageSize*pageSize + column*layout.Height + mouse.Row - layout.Row
-					if i < len(rows) && rows[i].choice >= 0 {
+				if mouse.Column < layout.Column+layout.Width {
+					i := bar().At(lightbar.Geometry{Column: layout.Column, Row: layout.Row, CellWidth: cellWidth, Gap: 2}, -1, mouse.Column, mouse.Row)
+					if i >= 0 {
 						index := rows[i].choice
 						if mouse.Motion {
 							invalidInput = false
@@ -794,37 +793,26 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 			if o.Hotspots != nil && (move == "up" || move == "down" || move == "left" || move == "right") {
 				selected = o.Hotspots.move(o.Choices, selected, move)
 			} else {
+				b := bar()
 				switch move {
 				case "up", "previous":
-					selected = (selected + len(o.Choices) - 1) % len(o.Choices)
+					b.Previous()
 				case "down", "next":
-					selected = (selected + 1) % len(o.Choices)
+					b.Next()
 				case "left":
-					if (selected%pageSize)/layout.Height > 0 {
-						selected -= layout.Height
-					}
+					b.Left()
 				case "right":
-					if (selected%pageSize)/layout.Height < columns-1 {
-						selected = min(min(len(o.Choices)-1, (selected/pageSize+1)*pageSize-1), selected+layout.Height)
-					}
+					b.Right()
 				case "home":
-					selected = 0
+					b.Home()
 				case "end":
-					selected = len(o.Choices) - 1
-				case "pageup", "pagedown":
-					delta := pageSize
-					if move == "pageup" {
-						delta = -pageSize
-					}
-					target := min(max(0, choiceRows[selected]+delta), len(rows)-1)
-					// A page jump landing on a heading continues to its choice.
-					for target < len(rows)-1 && rows[target].choice < 0 {
-						target++
-					}
-					if rows[target].choice >= 0 {
-						selected = rows[target].choice
-					}
+					b.End()
+				case "pageup":
+					b.PageUp()
+				case "pagedown":
+					b.PageDown()
 				}
+				selected = rows[b.Selected].choice
 			}
 		}
 		status = baseStatus
