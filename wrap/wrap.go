@@ -21,7 +21,22 @@ import (
 func Text(s string, width int) []string {
 	width = max(1, width)
 	var lines []string
-	w := wrapper{width: width, emit: func(line string) { lines = append(lines, line) }}
+	w := wrapper{width: width, runeWidth: cells.RuneWidth, space: 1, emit: func(line string) { lines = append(lines, line) }}
+	for _, paragraph := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
+		w.paragraph(paragraph)
+	}
+	return lines
+}
+
+// Measure wraps text to width units, where runeWidth gives each rune's width
+// in the same units, such as a font's pixel advance. A space is as wide as
+// runeWidth(' '). Escape sequences take no room. It breaks lines the same way
+// as Text, so a pixel renderer and a terminal renderer agree on paragraphs.
+func Measure(s string, width int, runeWidth func(rune) int) []string {
+	width = max(1, width)
+	var lines []string
+	w := wrapper{width: width, runeWidth: runeWidth, space: max(0, runeWidth(' ')),
+		emit: func(line string) { lines = append(lines, line) }}
 	for _, paragraph := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
 		w.paragraph(paragraph)
 	}
@@ -50,14 +65,16 @@ type token struct {
 }
 
 type wrapper struct {
-	width  int
-	emit   func(string)
-	line   strings.Builder
-	used   int    // Cells on the current line.
-	active string // SGR sequences in effect since the last reset.
-	word   []token
-	wordW  int
-	spaces int // Spaces waiting between the line and the word.
+	width     int
+	runeWidth func(rune) int
+	space     int // the width of one space
+	emit      func(string)
+	line      strings.Builder
+	used      int    // Cells on the current line.
+	active    string // SGR sequences in effect since the last reset.
+	word      []token
+	wordW     int
+	spaces    int // Spaces waiting between the line and the word.
 }
 
 func (w *wrapper) paragraph(s string) {
@@ -74,7 +91,7 @@ func (w *wrapper) paragraph(s string) {
 			w.spaces++
 			continue
 		}
-		width := cells.RuneWidth(r)
+		width := w.runeWidth(r)
 		w.word = append(w.word, token{text: string(r), width: width})
 		w.wordW += width
 	}
@@ -88,11 +105,12 @@ func (w *wrapper) flushWord() {
 	if len(w.word) == 0 {
 		return
 	}
-	if w.used > 0 && w.used+w.spaces+w.wordW > w.width {
+	gap := w.spaces * w.space
+	if w.used > 0 && w.used+gap+w.wordW > w.width {
 		w.endLine()
-	} else if w.spaces > 0 && w.used+w.spaces < w.width {
+	} else if w.spaces > 0 && w.used+gap < w.width {
 		w.line.WriteString(strings.Repeat(" ", w.spaces))
-		w.used += w.spaces
+		w.used += gap
 	} else if w.spaces > 0 {
 		w.endLine()
 	}
