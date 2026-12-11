@@ -42,9 +42,10 @@ type Budget struct {
 }
 
 // DefaultBudget fits Renegade's browser terminal (128 clips, 32 MiB of
-// effects and 96 MiB of music per door) with room to spare, and is far
-// inside the 330 MiB TAP asks a full terminal to hold.
-var DefaultBudget = Budget{Clips: 64, EffectBytes: 24 << 20, MusicBytes: 72 << 20}
+// effects and 160 MiB of music per door) with room to spare, and is far
+// inside the 330 MiB TAP asks a full terminal to hold. Its music budget
+// holds two full-length stereo tracks, enough to crossfade between them.
+var DefaultBudget = Budget{Clips: 64, EffectBytes: 24 << 20, MusicBytes: 144 << 20}
 
 // Bank tracks which sounds a terminal holds and which music is playing, so
 // each clip is uploaded once per connection while it stays within Budget.
