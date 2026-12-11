@@ -2,6 +2,7 @@ package kitty
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strconv"
 	"strings"
@@ -78,6 +79,28 @@ func (p *Probe) DetectAudio(ctx context.Context, out io.Writer) (string, error) 
 		return "", err
 	}
 	return strings.TrimSuffix(reply[len(audioReply)+1:], "\x1b\\"), nil
+}
+
+// ErrNoAnswer reports that the terminal did not answer Sync in time.
+var ErrNoAnswer = errors.New("kitty: terminal did not answer")
+
+// Sync asks for primary Device Attributes and waits up to a second for the
+// answer. Terminals answer in order, so the answer means the terminal has
+// parsed everything written before it, such as a frame's images. It returns
+// the round trip from the request's write. A successful write alone only
+// means the bytes left this process, so measure input-to-visible latency
+// from the input event to Sync's return, not to the write.
+func (p *Probe) Sync(ctx context.Context, out io.Writer) (time.Duration, error) {
+	start := time.Now()
+	if _, err := p.ask(ctx, out, "\x1b[c", kittyReply); err != nil {
+		return 0, err
+	}
+	select {
+	case <-p.attempt.Load().answered:
+		return time.Since(start), nil
+	default:
+		return 0, ErrNoAnswer
+	}
 }
 
 // FrameCapabilities reports Kitty features beyond placing images, verified by
