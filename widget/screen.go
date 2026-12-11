@@ -19,7 +19,9 @@ type Screen struct {
 	// Sink, if set, also receives every damaged rectangle as it is marked,
 	// such as a kitty.Damage list or a canvas's Mark method, so a host can
 	// present with damage it keeps itself.
-	Sink interface{ Mark(rects ...image.Rectangle) }
+	Sink interface {
+		Mark(rects ...image.Rectangle)
+	}
 
 	background *image.NRGBA
 	raster     *image.NRGBA
