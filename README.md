@@ -15,7 +15,7 @@ need, so they agree on how a caller's line behaves.
 | [`lightbar`](lightbar) | The navigation model behind lightbar menus: arrows, Tab, Home/End, paging, multiple columns, headings and disabled rows the bar skips, mouse hit-testing, multi-character shortcuts and the `[K]` hotkey marker. It draws nothing, so each program keeps its own look. |
 | [`terminal`](terminal) | A full-screen toolkit on one caller's connection: `Console` with line and hotkey input, lightbar menus over ANSI artwork with mouse hotspots, modal forms (text, secret and choice fields with validation), boxed dialogs (`Dialog`, `Confirm`, `Alert`), a cell `Canvas` with panels and themes, a message editor and MCI/pipe-code rendering. Every widget falls back to plain lines for callers without ANSI. |
 | [`kitty`](kitty) | Probes a caller's terminal without losing keystrokes and provides [viewport geometry, image placement, and incremental frame updates](#kitty-graphics). |
-| [`tap`](tap) | The complete-clip profile of the terminal audio protocol: capabilities, clip limits and the upload, play and delete sequences. |
+| [`tap`](tap) | The complete-clip profile of the terminal audio protocol: capabilities, clip limits and the upload, play and delete sequences. `tap.Bank` uploads each sound once and keeps what the terminal holds within a `Budget` (64 clips, 24 MiB of decoded effects and 72 MiB of music by default), deleting the least recently played sounds first, so a sound pack may hold up to 96 sounds. |
 | [`doorctx`](doorctx) | The launch context a BBS hands a door game: caller, time left, terminal size, Kitty, audio and simulated baud rate. |
 
 ```go
