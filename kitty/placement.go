@@ -103,38 +103,6 @@ func (p Placement) Remove() string { return Delete(p.ImageID, "i", p.PlacementID
 // image data, so screens can be redrawn without uploading again.
 func ClearPlacements() string { return "\x1b_Ga=d,d=a,q=2\x1b\\" }
 
-// Bank remembers which images one connection has already received, so each
-// asset is uploaded once per connection. A Bank is not safe for concurrent
-// use; keep it with the connection's output.
-type Bank struct {
-	sent map[uint32]bool
-}
-
-// Ensure returns the upload for data under its content ID the first time
-// that ID is requested, and nothing afterwards.
-func (b *Bank) Ensure(data []byte) (id uint32, upload string) {
-	id = ContentID(data)
-	if b.sent[id] {
-		return id, ""
-	}
-	if b.sent == nil {
-		b.sent = make(map[uint32]bool)
-	}
-	b.sent[id] = true
-	return id, Transmit(id, data)
-}
-
-// Reset frees every image the bank uploaded, for use when graphics are
-// turned off during a call. It returns the sequences that free them.
-func (b *Bank) Reset() string {
-	var out strings.Builder
-	for id := range b.sent {
-		out.WriteString(Delete(id, "I", 0))
-	}
-	b.sent = nil
-	return out.String()
-}
-
 // Sheet is an uploaded image of equal tiles in rows of Columns, such as a
 // sprite sheet. It is uploaded once and each tile is shown by placing a
 // source rectangle, which every Kitty client supports.
