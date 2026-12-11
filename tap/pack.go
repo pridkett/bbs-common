@@ -14,11 +14,12 @@ import (
 const PackFile = "sounds.json"
 
 const (
-	// MaxPackSounds is the most cues and music tracks a pack may hold, so a
-	// terminal can retain all of them at once.
-	MaxPackSounds = 12
+	// MaxPackSounds is the most cues and music tracks a pack may hold. A
+	// terminal need not hold them all at once: Bank keeps the recently
+	// played ones within its Budget.
+	MaxPackSounds = 96
 	// MaxPackBytes limits a pack's total file size.
-	MaxPackBytes = 4 << 20
+	MaxPackBytes = 16 << 20
 	// MaxCueLength is the longest effect cue, as the clip profile allows.
 	MaxCueLength = 2 * time.Second
 )

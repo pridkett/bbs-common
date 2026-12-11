@@ -112,7 +112,7 @@ func TestBankUploadsOnceAndCrossfadesMusic(t *testing.T) {
 	if got := b.Play(clips, city, 0); got != "" {
 		t.Fatalf("music without the extension = %q", got)
 	}
-	if got := b.Play(clips, beep, 0); got != Play(b.ids[soundKey{Effects, "beep"}]) {
+	if got := b.Play(clips, beep, 0); got != Play(b.held[soundKey{Effects, "beep"}].id) {
 		t.Fatalf("clip-profile play = %q", got)
 	}
 	pcmOnly := &Capability{Profile: ClipProfile, Formats: []string{PCM}}
@@ -172,5 +172,64 @@ func TestLoadPack(t *testing.T) {
 		if _, err := LoadPack(broken); err == nil {
 			t.Errorf("%s: loaded", name)
 		}
+	}
+}
+
+func TestBankEvictsLeastRecentlyPlayed(t *testing.T) {
+	mix := &Capability{Profile: ClipProfile, Formats: []string{Opus}, Extensions: []string{MixExtension}}
+	cue := func(name string) *Sound {
+		return &Sound{Name: name, Clip: Clip{Format: Opus, SampleRate: 48000, Channels: 1, Data: oggOpus(1, time.Second, 20)}}
+	}
+	song := func(name string) *Sound {
+		return &Sound{Name: name, Bus: Music, Loop: true, Clip: Clip{Format: Opus, SampleRate: 48000, Channels: 2, Data: oggOpus(2, 30*time.Second, 20)}}
+	}
+	if got := decodedBytes(cue("a").Clip); got != 48000*4 {
+		t.Fatalf("decoded size of a one-second mono cue = %d", got)
+	}
+
+	// Count limit: the oldest sound goes, and comes back on its next play.
+	b := &Bank{Budget: Budget{Clips: 3}}
+	idOf := func(name string, bus Bus) uint32 { return b.held[soundKey{bus, name}].id }
+	b.Play(mix, song("city"), 0)
+	b.Play(mix, cue("a"), 0)
+	b.Play(mix, cue("b"), 0)
+	b.Play(mix, cue("a"), 0) // a is now newer than b
+	oldB := idOf("b", Effects)
+	got := b.Play(mix, cue("c"), 0)
+	if !strings.HasPrefix(got, Delete(oldB)) || b.Held() != 3 {
+		t.Fatalf("fourth sound did not evict b first: %q, held %d", got, b.Held())
+	}
+	if _, ok := b.held[soundKey{Music, "city"}]; !ok {
+		t.Fatal("the playing music was evicted")
+	}
+	if again := b.Play(mix, cue("b"), 0); !strings.Contains(again, "a=t,") {
+		t.Fatal("an evicted sound was not uploaded again")
+	}
+
+	// Byte limit: only sounds on the same bus make room.
+	b = &Bank{Budget: Budget{EffectBytes: 2 * 48000 * 4, MusicBytes: 30 * 48000 * 2 * 4}}
+	b.Play(mix, song("city"), 0)
+	b.Play(mix, cue("a"), 0)
+	b.Play(mix, cue("b"), 0)
+	if got := b.Play(mix, cue("c"), 0); !strings.HasPrefix(got, "\x1b_Aa=d,") || b.Held() != 3 {
+		t.Fatalf("third cue over the effects budget: %q, held %d", got, b.Held())
+	}
+	if _, ok := b.held[soundKey{Effects, "a"}]; ok {
+		t.Fatal("the oldest cue stayed past the effects budget")
+	}
+	// The playing music stays even when a second track would not fit;
+	// the terminal decides.
+	if got := b.Play(mix, song("rain"), 0); strings.Contains(got, "a=d,") {
+		t.Fatalf("playing music was deleted for the next track: %q", got)
+	}
+	// Once rain plays, city is the old track and makes room for a third.
+	if got := b.Play(mix, song("dusk"), 0); !strings.HasPrefix(got, "\x1b_Aa=d,") {
+		t.Fatalf("old music was not evicted: %q", got)
+	}
+
+	// Reset keeps the budget.
+	b.Reset()
+	if b.Budget.EffectBytes != 2*48000*4 || b.Held() != 0 {
+		t.Fatal("reset lost the budget or kept sounds")
 	}
 }
