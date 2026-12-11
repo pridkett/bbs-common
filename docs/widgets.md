@@ -126,6 +126,8 @@ s.Focus(w); s.Focused()
 raster, damage := s.Paint()              // repaint dirty rects only
 frames, gap := s.Animation()             // focused widget's loop, if any
 s.Describe()                             // labels/hotkeys for non-Kitty
+s.Activate(w)                            // run a widget picked elsewhere
+s.Sink = &damage                         // also feed a kitty.Damage list
 ```
 
 Mutations (`SetDisabled`, `SetText`, `Open`, ...) mark damage too, so a
