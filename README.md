@@ -79,6 +79,43 @@ if fits {
 `SourceAt` rejects clicks in the margins. Build a new viewport and mapping after a
 resize so drawing and hit testing use the same geometry.
 
+### Keep images in a bank
+
+Use a `kitty.Bank` per connection for immutable assets such as theme backdrops,
+door art, and sprite sheets. Uploaded image data and visible placements have
+separate lifetimes:
+
+- **Image data** is uploaded once by `bank.Ensure(png)` or `bank.Show(png, placement)`,
+  under an ID derived from its bytes. It stays in the terminal until the bank needs
+  room, the caller releases it, or the terminal drops it.
+- **A placement** shows an uploaded image in a cell rectangle. `Show` or `Place` with
+  the same `PlacementID` moves it without uploading again. `bank.Remove(placement)`
+  hides it while keeping the data for the next screen.
+
+`Bank.Limit` caps the decoded size (width × height × 4) of the stored images; the
+zero value uses `DefaultBankLimit`, 64 MiB. Before an upload would exceed the cap,
+the bank frees the least recently used assets that have no placement. It never frees
+an asset that is on screen, so a screen larger than the cap still gets every image.
+
+| Event | Call | Effect |
+| --- | --- | --- |
+| Leave a full-screen view that may be entered again | `bank.ClearPlacements()` | Hides everything and keeps the data |
+| Graphics turned off during a call | `bank.Reset()` | Frees every uploaded image |
+| The terminal cleared or reset, so its images may be gone | `bank.Lost()` | Sends nothing; the next use uploads again |
+| One image known to be gone | `bank.Missing(id)` | That image is uploaded again on next use |
+| Put the image layer back after `Lost` or `Missing` | `bank.Restore()` | Uploads what is missing and resends every recorded placement |
+
+Bank commands are quiet (`q=2`), so a terminal does not report a missing image.
+Detect drops by watching your own output. Pass every write, including relayed door
+output, to a `kitty.DropWatch`. When `Scan` reports ED 2, ED 3, RIS, or an alternate
+screen switch, call `bank.Lost()` and `frame.Invalidate()`. Set
+`PlacementClearFreesData` for clients, such as the xterm.js image addon, that free
+image data when every placement is deleted.
+
+An already encoded PNG can be reused for as long as its bytes do not change. The
+bank keeps a reference to them for `Restore`, so do not modify the slice after
+passing it. Rasters that change from frame to frame belong to a `Frame`, not a bank.
+
 ### Present a frame
 
 For an opaque, zero-origin `image.NRGBA` covering a rectangle of cells, obtain a
