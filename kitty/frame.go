@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"math/rand/v2"
 	"strings"
+	"time"
 )
 
 // FramePlacement positions an opaque raster in terminal cells. CellPixels is
@@ -33,12 +34,18 @@ const (
 	UpdateFull     UpdateKind = "full"
 )
 
-// FrameUpdate describes a successful presentation. Bytes counts the actual
-// escape sequences and image data written, before transport compression.
+// FrameUpdate describes a successful presentation: send accepted the
+// commands. That is a local write, not an acknowledgement that the terminal
+// parsed or displayed them; Probe.Sync measures that separately.
 type FrameUpdate struct {
-	Kind       UpdateKind
-	Bytes      int
+	Kind UpdateKind
+	// Bytes counts the escape sequences and image data written, before
+	// transport compression.
+	Bytes int
+	// Rectangles counts the rasters encoded: patches, edits or one full image.
 	Rectangles int
+	// Encode is the time spent encoding PNG data, apart from the write.
+	Encode time.Duration
 }
 
 type framePatch struct {
@@ -46,8 +53,24 @@ type framePatch struct {
 	id     uint32
 }
 
-// Frame owns a raster and its Kitty placements on one connection. Use it on
-// the connection's output goroutine and close it before leaving the screen.
+// Frame owns a raster and its Kitty placements on one connection. It is not
+// safe for concurrent use: call it on the connection's output goroutine, and
+// let send write each update whole before other output, so no text lands
+// inside an image command. Close it before leaving the screen.
+//
+// After a successful presentation the Frame knows the submitted raster, its
+// placement, and the image IDs it holds in the terminal. It assumes they
+// stay there until one of these invalidates the previous frame:
+//
+//   - a different placement or raster size, such as after a resize, which
+//     Present detects itself and answers with a full image;
+//   - a failed send, which may have stopped inside an upload, so the next
+//     update aborts it, frees its IDs and sends a full image;
+//   - output the Frame cannot see that clears or resets the terminal, such as
+//     ED 2, RIS or an alternate-screen switch, after which the caller calls
+//     Invalidate;
+//   - text written over the frame's cells, which the caller reports with
+//     Refresh.
 type Frame struct {
 	// EditInPlace rewrites changed rectangles inside the uploaded image
 	// (EditFrame) instead of stacking patch images over it. Set it only
@@ -76,7 +99,10 @@ func (f *Frame) editing(where FramePlacement) bool {
 	return f.EditInPlace && len(f.patches) == 0 && f.base != 0 && where == f.placement
 }
 
-// Invalidate requests a complete refresh on the next presentation.
+// Invalidate forces a full image on the next presentation, even if no pixel
+// changed. Use it after a terminal reset or clear the Frame did not write, or
+// whenever the caller cannot tell what the terminal still shows. Refresh is
+// the cheaper choice when only some cells were disturbed.
 func (f *Frame) Invalidate() { f.previous = nil; f.stale = nil }
 
 // Refresh marks frame-local pixel regions whose terminal cells were disturbed,
@@ -104,8 +130,12 @@ const (
 
 // Present sends the cheapest estimated opaque update. With nil damage it
 // finds changed cells by comparing next to the previous frame. Otherwise all
-// changes must be inside damage. The first frame and any new geometry use a
-// full image. next may be reused by the caller after Present returns.
+// changes must be inside damage: when an object moves, damage must cover
+// both the pixels it left and the pixels it now covers, or the vacated ones
+// keep their old picture. Damage only narrows the comparison, so a damaged
+// rectangle whose pixels did not change sends nothing. The first frame and
+// any new geometry use a full image. next may be reused by the caller after
+// Present returns.
 func (f *Frame) Present(next *image.NRGBA, where FramePlacement, damage []image.Rectangle, send func(string) error) (FrameUpdate, error) {
 	return f.present(next, where, damage, nil, 0, send)
 }
@@ -141,9 +171,12 @@ func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.
 	f.abortPending(&out)
 	var newIDs []uint32
 	var replacement []framePatch
+	var encoding time.Duration
 	edits = edits && kind != UpdateFull
 	for _, box := range boxes {
+		start := time.Now()
 		data, err := encodeFramePNG(next.SubImage(box))
+		encoding += time.Since(start)
 		if err != nil {
 			return FrameUpdate{}, err
 		}
@@ -176,7 +209,9 @@ func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.
 	}
 	var overlayID uint32
 	if overlay != nil {
+		start := time.Now()
 		data, err := encodeFramePNG(overlay)
+		encoding += time.Since(start)
 		if err != nil {
 			return FrameUpdate{}, err
 		}
@@ -223,7 +258,7 @@ func (f *Frame) present(next *image.NRGBA, where FramePlacement, damage []image.
 	for _, box := range boxes {
 		draw.Draw(f.previous, box, next, box.Min, draw.Src)
 	}
-	return FrameUpdate{Kind: kind, Bytes: out.Len(), Rectangles: len(boxes)}, nil
+	return FrameUpdate{Kind: kind, Bytes: out.Len(), Rectangles: len(boxes), Encode: encoding}, nil
 }
 
 // Close removes this frame's images, including any interrupted uploads.

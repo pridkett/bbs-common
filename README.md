@@ -104,12 +104,50 @@ and the presenter's saved pixels are untouched. Discard the tentative raster
 changes or restore them from your last displayed frame. A regular `Present`
 still handles input-driven or full-frame updates.
 
-Call `frame.Invalidate()` if an external clear or terminal screen change makes the
-next presentation require a full refresh. If you write text into cells under the
-frame, call `frame.Refresh(regions...)` with their frame-local pixel boxes. Some
-clients keep one image per cell, so the text removes the image there; the next
-presentation resends those cells even if their pixels did not change. Call `frame.Close(send)` before leaving
-the Kitty screen to release its images.
+#### Ownership and serialized output
+
+A `Frame` belongs to one surface on one connection and is not safe for concurrent
+use. Call it from the goroutine that owns the connection's output, and let `send`
+write each update in one piece before any other output, so text never lands inside
+an image command. When an update succeeds, the frame records the submitted raster,
+placement, and image IDs. It assumes the terminal retains those images until an
+invalidating event occurs. Call `frame.Close(send)` before leaving the Kitty screen
+to release its images.
+
+#### What invalidates the previous frame
+
+| Event | Who notices | Next presentation |
+| --- | --- | --- |
+| New placement or raster size, such as after a resize | `Present` | Full image; the old one is deleted |
+| `send` returns an error | `Present` | Ends any cut-off command, frees the IDs it may have created, sends a full image |
+| ED 2, ED 3, RIS or alternate-screen switch written outside the frame | Caller: `frame.Invalidate()` | Full image even if no pixel changed |
+| Text written into cells under the frame | Caller: `frame.Refresh(regions...)` | Resends those cells, or the full image for scaled frames |
+
+Use `Invalidate` when you cannot tell what the terminal still shows. It is how a
+caller forces a refresh. `Refresh` is cheaper when you know which cells were
+disturbed. Some clients keep one image per cell, so text removes the image in
+those cells, and `Refresh` resends them even if their pixels did not change.
+
+#### Damage
+
+With `damage == nil`, `Present` compares the whole raster with the last submitted one.
+Caller-supplied damage only narrows that comparison. Rectangles whose pixels did not
+change send nothing. Anything outside the damage is assumed to be unchanged. When an
+object moves, the damage must include both the rectangle it left and the rectangle
+it entered. Otherwise the vacated pixels keep their old picture.
+
+Each update uses at most 16 live patch images. Beyond that, `Present` merges them
+into a bounding patch or sends a full image.
+
+#### Measure bytes, encoding, and latency separately
+
+`FrameUpdate.Bytes` is the size of the Kitty commands submitted, before transport
+compression. `FrameUpdate.Encode` is the time spent encoding PNGs. A nil error from
+`send` means only that the bytes left your process. It does not mean the terminal
+parsed or showed them. To measure input-to-visible latency, call `probe.Sync(ctx, out)`
+after the update. It sends a Device Attributes request and returns when the terminal
+answers. Terminals answer in order, so by then the terminal has parsed the frame.
+Measure from the input event to the return of `Sync`.
 
 ### Cover a frame with a dialog
 
