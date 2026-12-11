@@ -65,3 +65,20 @@ func TestCP437(t *testing.T) {
 		t.Fatalf("CP437 = %q", got)
 	}
 }
+
+func TestMeasureWrapsByGivenWidths(t *testing.T) {
+	// Every letter is 10 units and a space 4, as a proportional font might be.
+	width := func(r rune) int {
+		if r == ' ' {
+			return 4
+		}
+		return 10
+	}
+	got := Measure("ab cd ef", 64, width)
+	if len(got) != 2 || got[0] != "ab cd" || got[1] != "ef" {
+		t.Fatalf("Measure = %q", got)
+	}
+	if got := Measure("abcdefgh", 35, width); len(got) != 3 || got[0] != "abc" {
+		t.Fatalf("long word = %q", got)
+	}
+}
