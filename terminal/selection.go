@@ -96,6 +96,11 @@ type SelectionOptions struct {
 	// such as a terminal audio cue, or "" for none. Sequences it returns must
 	// not move the cursor or draw.
 	Sound func(event string) string
+	// Focus returns sequences to write when key becomes the highlighted
+	// choice and again after every full redraw, such as a Kitty placement
+	// that lights a graphical button over the Underlay. It is not called
+	// without ANSI.
+	Focus func(key string) string
 }
 
 // Selection events passed to SelectionOptions.Sound.
@@ -341,6 +346,7 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 		return nil
 	}
 	cuedSelection := -1
+	focused := "" // the key Focus last ran for; "" after a full redraw
 	const enableMouse = "\x1b[?1003h\x1b[?1006h"
 	const disableMouse = "\x1b[?1006l\x1b[?1003l"
 	var placedArt *KittyImage
@@ -412,6 +418,7 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 	}
 	drawBackground := func() error {
 		clear(painted)
+		focused = ""
 		artworkFrame = nil
 		raster.Invalidate()
 		rasterDirty = true
@@ -505,6 +512,14 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 				}
 			}
 			cuedSelection = selected
+		}
+		if key := o.Choices[selected].Key; o.Focus != nil && !c.NoANSI && key != focused {
+			if seq := o.Focus(key); seq != "" {
+				if err := write(seq); err != nil {
+					return err
+				}
+			}
+			focused = key
 		}
 		if rasterDirty {
 			rasterDirty = false

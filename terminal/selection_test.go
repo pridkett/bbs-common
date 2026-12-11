@@ -464,6 +464,28 @@ func TestCommandReadersAcceptFullCatalogIDsButKeepTextCodeLimit(t *testing.T) {
 	}
 }
 
+func TestSelectionFocusHook(t *testing.T) {
+	c, out := selector(t, "\x1b[B\x0c\r", 25)
+	o := selectOptions()
+	var keys []string
+	o.Focus = func(key string) string {
+		keys = append(keys, key)
+		return "<focus " + key + ">"
+	}
+	r, err := c.Select(context.Background(), o, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each move focuses the new choice; the Ctrl-L redraw focuses it again.
+	want := []string{"B", "C", "C"}
+	if strings.Join(keys, ",") != strings.Join(want, ",") || r.Key != "C" {
+		t.Fatalf("focus = %v, selected %q; want %v", keys, r.Key, want)
+	}
+	if !strings.Contains(out.String(), "<focus C>") {
+		t.Fatal("focus sequences were not written")
+	}
+}
+
 func TestSelectionSoundCues(t *testing.T) {
 	c, out := selector(t, "\x1b[BZ\x7f\r", 25)
 	o := selectOptions()
