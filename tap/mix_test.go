@@ -162,7 +162,7 @@ func TestLoadPack(t *testing.T) {
 		"escape": func(f fstest.MapFS) {
 			f[PackFile] = &fstest.MapFile{Data: []byte(strings.Replace(manifest, "move.ogg", "../move.ogg", 1))}
 		},
-		"long music": func(f fstest.MapFS) { f["music/city.ogg"] = &fstest.MapFile{Data: oggOpus(2, 61*time.Second, 20)} },
+		"long music": func(f fstest.MapFS) { f["music/city.ogg"] = &fstest.MapFile{Data: oggOpus(2, (MaxMusicSeconds+1)*time.Second, 20)} },
 	} {
 		broken := fstest.MapFS{}
 		for k, v := range fsys {

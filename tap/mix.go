@@ -24,8 +24,10 @@ const MixExtension = "rg-mix-1"
 const (
 	// MaxMusicBytes is the largest music clip a terminal is asked to retain.
 	MaxMusicBytes = 1 << 20
-	// MaxMusicSeconds is the longest music clip, in seconds.
-	MaxMusicSeconds = 60
+	// MaxMusicSeconds is the longest music clip, in seconds. Three minutes
+	// of stereo Ogg Opus at 48 kbps fits MaxMusicBytes, and decodes to
+	// about 66 MiB on the terminal.
+	MaxMusicSeconds = 180
 	// MaxFade is the longest fade.
 	MaxFade = 10 * time.Second
 	// Forever loops a stream until it is stopped (TAP's L=4294967295).
