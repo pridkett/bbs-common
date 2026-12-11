@@ -147,6 +147,17 @@ func (s *Screen) Focus(w Widget) {
 	}
 }
 
+// Activate focuses w and runs its main action, as its hotkey would, for
+// hosts that pick widgets some other way, such as a text menu.
+func (s *Screen) Activate(w Widget) Result {
+	start := len(s.dirty)
+	s.Focus(w)
+	if a, ok := w.(Activator); ok && s.focus == w {
+		a.Activate()
+	}
+	return s.result(start, true)
+}
+
 // FocusID focuses the widget with an ID on the top layer.
 func (s *Screen) FocusID(id string) {
 	if w := s.Find(id); w != nil {

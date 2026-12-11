@@ -313,3 +313,10 @@ func BenchmarkHit(b *testing.B) {
 		s.Hit(image.Pt(30, 20))
 	}
 }
+
+func TestActivateRunsAWidgetsAction(t *testing.T) {
+	s, bs := grid(t)
+	if r := s.Activate(bs[2]); s.Focused() != bs[2] || len(r.Actions) != 1 || r.Actions[0].ID != "c" {
+		t.Fatalf("Activate gave %+v", r.Actions)
+	}
+}
