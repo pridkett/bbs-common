@@ -172,3 +172,23 @@ func TestFrameEditsInPlace(t *testing.T) {
 		t.Fatal("Close dropped the edit setting", err)
 	}
 }
+
+// The protocol wants a=f on every chunk of frame data, and only m on the
+// later chunks of an ordinary upload.
+func TestChunkedFrameDataRepeatsItsAction(t *testing.T) {
+	png := make([]byte, 8000)
+	for name, tt := range map[string]struct{ out, later string }{
+		"edit":   {EditFrame(9, 1, image.Pt(0, 0), image.Pt(4, 2), png), "\x1b_Ga=f,m="},
+		"upload": {UploadPNG(png, "a=T", "f=100", "i=9"), "\x1b_Gm="},
+	} {
+		chunks := strings.SplitAfter(tt.out, "\x1b\\")
+		if len(chunks) != 4 {
+			t.Fatalf("%s: %d chunks", name, len(chunks)-1)
+		}
+		for _, chunk := range chunks[1:3] {
+			if !strings.HasPrefix(chunk, tt.later) {
+				t.Errorf("%s: later chunk starts %q, want %q", name, chunk[:20], tt.later)
+			}
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -53,7 +54,12 @@ func UploadPNG(data []byte, options ...string) string {
 		}
 		out.WriteString(ansi.KittyGraphics([]byte(payload[:n]), append(options, more)...))
 		payload = payload[n:]
-		options = nil
+		// Later chunks carry only m, but frame data must repeat its action.
+		if slices.Contains(options, "a=f") {
+			options = []string{"a=f"}
+		} else {
+			options = nil
+		}
 	}
 	return out.String()
 }
