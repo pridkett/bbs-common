@@ -108,8 +108,8 @@ func TestWriterDropsWhenFullAndReports(t *testing.T) {
 		t.Fatal("nothing dropped from a full queue")
 	}
 	close(out.release)
-	for deadline := time.Now().Add(time.Second); len(w.queue) > 0 && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
+	if !w.Flush(time.Second) {
+		t.Fatal("queue did not drain")
 	}
 	_, _ = w.Write([]byte(`{"msg":"after"}`))
 	if err := w.Close(); err != nil {
@@ -163,6 +163,35 @@ func TestOpenFallsBackToFileOrDiscards(t *testing.T) {
 		t.Error("logger without a destination reports enabled")
 	}
 	_ = closeLog()
+}
+
+func TestFlushWaitsForQueuedRecords(t *testing.T) {
+	out := &slowCloser{release: make(chan struct{})}
+	w := NewWriter(out, 8)
+	for i := range 5 {
+		_, _ = w.Write([]byte(`{"msg":"` + strconv.Itoa(i) + `"}`))
+	}
+	if w.Flush(20 * time.Millisecond) {
+		t.Fatal("Flush reported done while the destination was stalled")
+	}
+	close(out.release)
+	if !w.Flush(time.Second) {
+		t.Fatal("Flush timed out after the destination resumed")
+	}
+	out.mu.Lock()
+	n := len(out.lines)
+	out.mu.Unlock()
+	if n != 5 {
+		t.Fatalf("wrote %d lines before Flush returned, want 5", n)
+	}
+	_, _ = w.Write([]byte(`{"msg":"still open"}`))
+	_ = w.Close()
+}
+
+func TestOpenWriterNilWithoutDestination(t *testing.T) {
+	if _, w := OpenWriter(Options{Getenv: func(string) string { return "" }}); w != nil {
+		t.Fatal("OpenWriter returned a Writer with no destination")
+	}
 }
 
 func TestEnvironment(t *testing.T) {
