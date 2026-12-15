@@ -17,6 +17,7 @@ need, so they agree on how a caller's line behaves.
 | [`kitty`](kitty) | Probes a caller's terminal without losing keystrokes and provides [viewport geometry, image placement, and incremental frame updates](#kitty-graphics). |
 | [`tap`](tap) | The complete-clip profile of the terminal audio protocol: capabilities, clip limits (music up to three minutes and 1 MiB) and the upload, play and delete sequences. `tap.Bank` uploads each sound once and keeps what the terminal holds within a `Budget` (64 clips, 24 MiB of decoded effects and 144 MiB of music by default, two three-minute stereo tracks), deleting the least recently played sounds first, so a sound pack may hold up to 96 sounds. |
 | [`doorctx`](doorctx) | The launch context a BBS hands a door game: caller, time left, terminal size, Kitty, audio and simulated baud rate. |
+| [`doorlog`](doorlog) | How a door sends its logs to the BBS: one JSON line per record (the shape `slog.NewJSONHandler` writes) on the descriptor named by `RENEGADE_LOG_FD`. `Open` gives a door a non-blocking `*slog.Logger` for it, falling back to a file when run from a shell; `ParseLine` is the host's side, reading JSON, slog text or plain lines into clean records. |
 
 ```go
 line := pacer.New(ctx, conn, pacer.UTF8)
