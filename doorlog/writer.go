@@ -37,6 +37,16 @@ type Options struct {
 // The returned function flushes what is queued, waiting at most a second,
 // and closes the descriptor. Call it once before the door exits.
 func Open(opt Options) (*slog.Logger, func() error) {
+	logger, w := OpenWriter(opt)
+	if w == nil {
+		return logger, func() error { return nil }
+	}
+	return logger, w.Close
+}
+
+// OpenWriter is Open for callers that also want to Flush: it returns the
+// Writer behind the logger, or nil when records are discarded.
+func OpenWriter(opt Options) (*slog.Logger, *Writer) {
 	getenv := opt.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
@@ -48,14 +58,14 @@ func Open(opt Options) (*slog.Logger, func() error) {
 	out, setupErr := openOutput(getenv, opt.Fallback)
 	handlerOptions := &slog.HandlerOptions{Level: level, AddSource: opt.AddSource}
 	if out == nil {
-		return slog.New(slog.DiscardHandler), func() error { return nil }
+		return slog.New(slog.DiscardHandler), nil
 	}
 	w := NewWriter(out, opt.QueueSize)
 	logger := slog.New(slog.NewJSONHandler(w, handlerOptions))
 	if setupErr != nil {
 		logger.Warn("door log setup", "error", setupErr.Error())
 	}
-	return logger, w.Close
+	return logger, w
 }
 
 func openOutput(getenv func(string) string, fallback string) (io.WriteCloser, error) {
@@ -86,6 +96,7 @@ type Writer struct {
 	queue   chan []byte
 	done    chan struct{}
 	dropped atomic.Uint64
+	pending atomic.Int64
 	once    sync.Once
 	mu      sync.RWMutex
 	closed  bool
@@ -121,12 +132,29 @@ func (w *Writer) Write(p []byte) (int, error) {
 		w.dropped.Add(1)
 		return n, nil
 	}
+	w.pending.Add(1)
 	select {
 	case w.queue <- line:
 	default:
+		w.pending.Add(-1)
 		w.dropped.Add(1)
 	}
 	return n, nil
+}
+
+// Flush waits until every queued record has been written, or until timeout
+// passes, and reports whether the queue drained. The Writer stays open.
+// A door calls it when the caller hangs up, so records reach the host even
+// if the process is killed soon after.
+func (w *Writer) Flush(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for w.pending.Load() > 0 {
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	return true
 }
 
 // Dropped reports how many records have been dropped so far.
@@ -137,23 +165,28 @@ func (w *Writer) run() {
 	var reported uint64
 	broken := false
 	for line := range w.queue {
-		if broken {
-			continue
+		w.write(line, &reported, &broken)
+		w.pending.Add(-1)
+	}
+}
+
+func (w *Writer) write(line []byte, reported *uint64, broken *bool) {
+	if *broken {
+		return
+	}
+	if lost := w.dropped.Load(); lost > *reported {
+		notice, _ := json.Marshal(map[string]any{
+			"time": time.Now().Format(time.RFC3339Nano), "level": "WARN",
+			"msg": "door log records dropped", "dropped": lost - *reported,
+		})
+		if _, err := w.out.Write(append(notice, '\n')); err != nil {
+			*broken = true
+			return
 		}
-		if lost := w.dropped.Load(); lost > reported {
-			notice, _ := json.Marshal(map[string]any{
-				"time": time.Now().Format(time.RFC3339Nano), "level": "WARN",
-				"msg": "door log records dropped", "dropped": lost - reported,
-			})
-			if _, err := w.out.Write(append(notice, '\n')); err != nil {
-				broken = true
-				continue
-			}
-			reported = lost
-		}
-		if _, err := w.out.Write(line); err != nil {
-			broken = true
-		}
+		*reported = lost
+	}
+	if _, err := w.out.Write(line); err != nil {
+		*broken = true
 	}
 }
 
