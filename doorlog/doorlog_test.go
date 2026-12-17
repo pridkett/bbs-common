@@ -200,3 +200,12 @@ func TestEnvironment(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestAfterbaudPipeOverridesLegacySettings(t *testing.T) {
+	env := map[string]string{"AFTERBAUD_LOG_FD": "4", "AFTERBAUD_LOG_FORMAT": Format, "AFTERBAUD_LOG_LEVEL": "warn", EnvFD: "3", EnvLevel: "debug"}
+	get := func(key string) string { return env[key] }
+	fd, err := fdFromEnv(get)
+	if err != nil || fd != 4 || LevelFromEnv(get, slog.LevelInfo) != slog.LevelWarn {
+		t.Fatalf("unexpected log settings: fd=%d err=%v", fd, err)
+	}
+}

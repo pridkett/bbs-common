@@ -129,7 +129,7 @@ func (e *messageEditor) render() error {
 	e.top = min(max(0, e.top), max(0, len(e.layout.rows)-g.height))
 	e.previewTop = min(max(0, e.previewTop), max(0, len(e.layout.rows)-g.height))
 	e.hits = nil
-	c.put(1, left, "RENEGADE  /  MESSAGES", composerMuted, width)
+	c.put(1, left, "AFTERBAUD /  MESSAGES", composerMuted, width)
 	closeLabel := " Esc  Close "
 	c.put(1, cols-left-len(closeLabel)+2, closeLabel, composerButtonStyle, len(closeLabel))
 	e.hits = append(e.hits, composerHit{1, cols - left - len(closeLabel) + 2, len(closeLabel), "close"})

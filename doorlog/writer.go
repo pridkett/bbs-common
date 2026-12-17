@@ -17,7 +17,7 @@ type Options struct {
 	// log descriptor, as when a door runs from a shell. It is created with
 	// mode 0600 and appended to. Empty discards records instead.
 	Fallback string
-	// Level overrides RENEGADE_LOG_LEVEL. Nil uses the environment, then INFO.
+	// Level overrides AFTERBAUD_LOG_LEVEL. Nil uses the environment, then INFO.
 	Level slog.Leveler
 	// QueueSize is how many records may wait for the descriptor before new
 	// ones are dropped. Zero means 1024.
@@ -71,7 +71,7 @@ func OpenWriter(opt Options) (*slog.Logger, *Writer) {
 func openOutput(getenv func(string) string, fallback string) (io.WriteCloser, error) {
 	fd, err := fdFromEnv(getenv)
 	if err == nil && fd >= 0 {
-		if f := os.NewFile(uintptr(fd), "renegade-log"); f != nil {
+		if f := os.NewFile(uintptr(fd), "afterbaud-log"); f != nil {
 			return f, nil
 		}
 	}

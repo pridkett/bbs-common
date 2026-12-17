@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// MixExtension names Renegade's extension to the clip profile. TAP v1 plays
+// MixExtension names Afterbaud's extension to the clip profile. TAP v1 plays
 // one stream at a time, so background music would stop whenever an effect
 // played. With this extension a terminal keeps two buses, effects and music,
 // and the one-stream rule applies within each bus. It also accepts TAP v1's

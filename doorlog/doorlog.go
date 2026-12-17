@@ -2,7 +2,7 @@
 // that launched it, and the parser the BBS uses to read them.
 //
 // The host passes the write end of a pipe as an extra file descriptor and
-// names it in RENEGADE_LOG_FD. The door writes one record per line: a JSON
+// names it in AFTERBAUD_LOG_FD. The door writes one record per line: a JSON
 // object shaped like the output of slog.NewJSONHandler ("time", "level",
 // "msg" and any other keys as attributes). The host already knows which
 // door, node and caller it handed the pipe to, so a record never says who
@@ -62,7 +62,7 @@ func Environment(fd int, level slog.Level) []string {
 	}
 }
 
-// LevelName is the lower-case name of level used in RENEGADE_LOG_LEVEL and
+// LevelName is the lower-case name of level used in AFTERBAUD_LOG_LEVEL and
 // in operator settings: debug, info, warn or error. Levels between the
 // named ones round down to the nearest name.
 func LevelName(level slog.Level) string {
@@ -113,17 +113,25 @@ func ParseLevel(s string) (slog.Level, bool) {
 	return level + slog.Level(offset), true
 }
 
-// LevelFromEnv reads RENEGADE_LOG_LEVEL with getenv, returning fallback
+// Keep Environment and the exported keys stable for existing v1 hosts.
+func hostValue(getenv func(string) string, name, legacy string) string {
+	if value := getenv(name); value != "" {
+		return value
+	}
+	return getenv(legacy)
+}
+
+// LevelFromEnv reads AFTERBAUD_LOG_LEVEL with getenv, returning fallback
 // when it is unset or not a level.
 func LevelFromEnv(getenv func(string) string, fallback slog.Level) slog.Level {
-	if level, ok := ParseLevel(getenv(EnvLevel)); ok {
+	if level, ok := ParseLevel(hostValue(getenv, "AFTERBAUD_LOG_LEVEL", EnvLevel)); ok {
 		return level
 	}
 	return fallback
 }
 
 func fdFromEnv(getenv func(string) string) (int, error) {
-	value := strings.TrimSpace(getenv(EnvFD))
+	value := strings.TrimSpace(hostValue(getenv, "AFTERBAUD_LOG_FD", EnvFD))
 	if value == "" {
 		return -1, nil
 	}
@@ -131,7 +139,7 @@ func fdFromEnv(getenv func(string) string) (int, error) {
 	if err != nil || fd < 3 {
 		return -1, fmt.Errorf("doorlog: %s=%q is not a descriptor above 2", EnvFD, value)
 	}
-	if format := getenv(EnvFormat); format != "" && format != Format {
+	if format := hostValue(getenv, "AFTERBAUD_LOG_FORMAT", EnvFormat); format != "" && format != Format {
 		return -1, fmt.Errorf("doorlog: %s=%q is not supported (want %s)", EnvFormat, format, Format)
 	}
 	return fd, nil
