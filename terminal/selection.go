@@ -910,6 +910,14 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 			}
 			key := pending + string(b)
 			exact, longer := shortcutMatch(key, o.Shortcuts)
+			if c.submitted(key) {
+				if len(key) <= 17 {
+					pending = key
+				}
+				invalidInput = false
+				status = baseStatus
+				break
+			}
 			if !exact && !longer {
 				if pending == "" {
 					invalidInput = true

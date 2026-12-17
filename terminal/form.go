@@ -43,6 +43,9 @@ func (f FormField) optionMatches(option, query string) bool {
 
 type FormValues map[string]string
 type FormOptions struct {
+	// Underlay optionally supplies a background on entry and after each
+	// full clear, including resize. It must position its own cursor.
+	Underlay func(Profile) string
 	// CurrentProfile is the fallback for local forms without resize events.
 	CurrentProfile func() Profile
 
@@ -148,7 +151,13 @@ func (c *Console) Form(ctx context.Context, o FormOptions, alerts <-chan Notific
 			err = errors.Join(err, write("\x1b[?1006l\x1b[?1003l"+Reset+"\x1b[?25h"))
 		}
 	}()
-	if err = write("\x1b[?1003h\x1b[?1006h"); err != nil {
+	background := func() string {
+		if o.Underlay == nil {
+			return ""
+		}
+		return o.Underlay(c.Profile)
+	}
+	if err = write(background() + "\x1b[?1003h\x1b[?1006h"); err != nil {
 		return nil, err
 	}
 	lastFrame := ""
@@ -181,7 +190,10 @@ func (c *Console) Form(ctx context.Context, o FormOptions, alerts <-chan Notific
 	}
 	repaint := func() error {
 		lastFrame = ""
-		if err := write(Reset + Clear + "\x1b[?1003h\x1b[?1006h"); err != nil {
+		if err := write(Reset + Clear); err != nil {
+			return err
+		}
+		if err := write(background() + "\x1b[?1003h\x1b[?1006h"); err != nil {
 			return err
 		}
 		return redraw()

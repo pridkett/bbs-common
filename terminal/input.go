@@ -53,16 +53,23 @@ func Pump(ctx context.Context, r io.Reader) <-chan byte {
 }
 
 type Console struct {
-	In         <-chan byte
-	Out        io.Writer
-	Profile    Profile
-	Resize     ResizeSource
-	RedrawMenu func() error // Repaint a menu without reading input while its prompt is active.
-	TrueColor  bool         // Render forms and lightbars with the DOS RGB palette.
-	NoColor    bool
-	NoANSI     bool
-	skipLF     bool
-	pending    []byte
+	// SubmitPrefix reserves a command prefix (such as "/") for editable
+	// shortcuts that require Enter, even in immediate menus. Empty by default.
+	SubmitPrefix string
+	In           <-chan byte
+	Out          io.Writer
+	Profile      Profile
+	Resize       ResizeSource
+	RedrawMenu   func() error // Repaint a menu without reading input while its prompt is active.
+	TrueColor    bool         // Render forms and lightbars with the DOS RGB palette.
+	NoColor      bool
+	NoANSI       bool
+	skipLF       bool
+	pending      []byte
+}
+
+func (c *Console) submitted(code string) bool {
+	return c.SubmitPrefix != "" && strings.HasPrefix(code, c.SubmitPrefix)
 }
 
 func (c *Console) canvasColors() ColorProfile {
@@ -490,10 +497,16 @@ func (c *Console) input(ctx context.Context, prompt string, maxBytes int, secret
 				}
 				candidate := string(text) + string(b)
 				exact, longer := shortcutMatch(candidate, keys)
-				if !exact && !longer {
+				// Keep an invalid suffix visible until edited. Silently dropping
+				// it could submit a different, shorter command on Enter.
+				if c.submitted(candidate) {
+					if len(candidate) > maxBytes+1 {
+						continue
+					}
+				} else if !exact && !longer {
 					continue
 				}
-				if exact && !longer {
+				if exact && !longer && !c.submitted(candidate) {
 					if err = c.Write(string(b) + "\r\n"); err != nil {
 						return "", err
 					}
