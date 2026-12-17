@@ -41,7 +41,7 @@ type Budget struct {
 	MusicBytes  int // decoded music
 }
 
-// DefaultBudget fits Renegade's browser terminal (128 clips, 32 MiB of
+// DefaultBudget fits Afterbaud's browser terminal (128 clips, 32 MiB of
 // effects and 160 MiB of music per door) with room to spare, and is far
 // inside the 330 MiB TAP asks a full terminal to hold. Its music budget
 // holds two full-length stereo tracks, enough to crossfade between them.

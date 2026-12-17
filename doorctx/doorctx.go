@@ -2,8 +2,8 @@
 // playing, how long they have, and what their terminal can do. The BBS
 // marshals a Context into the door's environment; the door calls Load.
 //
-// Version 1 is the Renegade door launch context. A host sets
-// RENEGADE_CONTEXT_JSON (preferred) or RENEGADE_CONTEXT (a file path).
+// Version 1 is the Afterbaud door launch context. A host sets
+// AFTERBAUD_CONTEXT_JSON (preferred) or AFTERBAUD_CONTEXT (a file path).
 package doorctx
 
 import (
@@ -98,18 +98,31 @@ func (c Context) PlayerKey() string {
 	return c.BoardID + ":" + strconv.FormatInt(c.PlayerID, 10)
 }
 
+// Keep the exported v1 keys stable for existing host programs.
+func lookupHost(name, legacy string) (string, bool) {
+	if v, ok := os.LookupEnv(name); ok {
+		return v, true
+	}
+	return os.LookupEnv(legacy)
+}
+
+func hostFile() string {
+	name, _ := lookupHost("AFTERBAUD_CONTEXT", EnvFile)
+	return name
+}
+
 // Hosted reports whether the environment carries a host's launch context.
 func Hosted() bool {
-	_, inline := os.LookupEnv(EnvJSON)
-	return inline || os.Getenv(EnvFile) != ""
+	_, inline := lookupHost("AFTERBAUD_CONTEXT_JSON", EnvJSON)
+	return inline || hostFile() != ""
 }
 
 // Load reads the host's context, preferring inline JSON. Without one, it
 // describes a local session from DOOR_ALIAS, DOOR_MINUTES and DOOR_BAUD.
 func Load() (Context, error) {
 	var c Context
-	data, inline := os.LookupEnv(EnvJSON)
-	path := os.Getenv(EnvFile)
+	data, inline := lookupHost("AFTERBAUD_CONTEXT_JSON", EnvJSON)
+	path := hostFile()
 	if inline || path != "" {
 		if !inline {
 			b, err := os.ReadFile(path)
@@ -131,7 +144,7 @@ func Load() (Context, error) {
 			c.BaudRate = max(0, baud)
 		}
 	}
-	if enabled, ok := os.LookupEnv(EnvKittyGraphics); ok {
+	if enabled, ok := lookupHost("AFTERBAUD_KITTY_GRAPHICS", EnvKittyGraphics); ok {
 		c.KittyGraphics = enabled == "1"
 	}
 	if !c.KittyGraphics {
