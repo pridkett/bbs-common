@@ -13,11 +13,32 @@ type CompanionLink struct {
 func (CompanionLink) String() string   { return "[private companion link]" }
 func (CompanionLink) GoString() string { return "[private companion link]" }
 
+// CompanionTask is one approved operation on a visible, opaque handle.
+// The terminal retains the target and all authority. A reply can echo
+// this exact proposal or decline it, never substitute a different task.
+type CompanionTask struct {
+	Operation string `json:"operation"`
+	Handle    string `json:"handle"`
+}
+
+func (t CompanionTask) Valid() bool {
+	if (t.Operation != "pickup" && t.Operation != "walk") || len(t.Handle) < 16 || len(t.Handle) > 64 {
+		return false
+	}
+	for _, r := range t.Handle {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // CompanionRequest is one JSON request on the launch's Unix socket. The
 // host derives board, account, terminal and game from the launch. The game
 // supplies a local character reference and only explicitly shared details.
-// Operations are list, invite, ask, poll, cancel and leave.
+// Operations are list, invite, ask, task, poll, cancel and leave.
 type CompanionRequest struct {
+	Task       *CompanionTask  `json:"task,omitempty"`
 	Version    int             `json:"version"`
 	Token      string          `json:"token"`
 	Op         string          `json:"op"`
@@ -52,6 +73,7 @@ type CompanionInfo struct {
 // CompanionResponse contains only this launch's view. An error response
 // has a nonempty Error code and contains no question or answer text.
 type CompanionResponse struct {
+	Task       *CompanionTask  `json:"task,omitempty"`
 	Version    int             `json:"version"`
 	Error      string          `json:"error,omitempty"`
 	Helpers    []CompanionInfo `json:"helpers,omitempty"`
