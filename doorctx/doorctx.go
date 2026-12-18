@@ -42,6 +42,9 @@ const Version = 1
 
 // Context is the version 1 door launch context.
 type Context struct {
+	// Companion is present only on participating live terminal launches.
+	// Never persist it in a save, public log or spectator stream.
+	Companion             *CompanionLink        `json:"companion,omitempty"`
 	Version               int                   `json:"version"`
 	BoardID               string                `json:"board_id,omitempty"`
 	InstallationID        string                `json:"installation_id,omitempty"`
