@@ -54,7 +54,8 @@ func Pump(ctx context.Context, r io.Reader) <-chan byte {
 
 type Console struct {
 	// SubmitPrefix reserves a command prefix (such as "/") for editable
-	// shortcuts that require Enter, even in immediate menus. Empty by default.
+	// shortcuts that require Enter, even in immediate menus. Up/Down recall
+	// submitted commands while editing this prefix. Empty by default.
 	SubmitPrefix string
 	In           <-chan byte
 	Out          io.Writer
@@ -66,6 +67,7 @@ type Console struct {
 	NoANSI       bool
 	skipLF       bool
 	pending      []byte
+	history      []string
 }
 
 func (c *Console) submitted(code string) bool {
@@ -237,6 +239,7 @@ func (c *Console) input(ctx context.Context, prompt string, maxBytes int, secret
 	if c.NoANSI && keys == nil {
 		return c.lineEdit(ctx, prompt, initial, maxBytes, secret, alerts)
 	}
+	var history historyCursor
 	text := []rune(initial)
 	cursor := len(text)
 	textBytes := len(initial)
@@ -369,9 +372,17 @@ func (c *Console) input(ctx context.Context, prompt string, maxBytes int, secret
 					}
 					return "", nil
 				}
-				if exact, _ := shortcutMatch(string(text), keys); !exact {
+				command := string(text)
+				c.rememberCommand(command)
+				if exact, _ := shortcutMatch(command, keys); !exact {
 					if len(text) > 0 {
-						if err = c.Write("\r\nComplete the command, or use Backspace to edit.\r\n"); err != nil {
+						message := "Complete the command, or use Backspace to edit."
+						if c.submitted(command) {
+							message = "Unknown command: " + command
+							text, cursor, textBytes = nil, 0, 0
+							history = historyCursor{}
+						}
+						if err = c.Write("\r\n" + message + "\r\n"); err != nil {
 							return "", err
 						}
 						if err = redraw(); err != nil {
@@ -383,7 +394,7 @@ func (c *Console) input(ctx context.Context, prompt string, maxBytes int, secret
 				if err = c.Write("\r\n"); err != nil {
 					return "", err
 				}
-				return string(text), nil
+				return command, nil
 			}
 			if err = c.Write("\r\n"); err != nil {
 				return "", err
@@ -403,6 +414,7 @@ func (c *Console) input(ctx context.Context, prompt string, maxBytes int, secret
 				text = append(text[:cursor], text[cursor+1:]...)
 			}
 		case 8, 127:
+			history = historyCursor{}
 			if cursor > 0 {
 				textBytes -= utf8.RuneLen(text[cursor-1])
 				text = append(text[:cursor-1], text[cursor:]...)
@@ -440,6 +452,13 @@ func (c *Console) input(ctx context.Context, prompt string, maxBytes int, secret
 				return string(text), cancelError()
 			}
 			if keys != nil {
+				if command, ok := c.recallCommand(&history, string(text), seq); ok {
+					text, cursor, textBytes = []rune(command), len(command), len(command)
+					if err = redraw(); err != nil {
+						return "", err
+					}
+					continue
+				}
 				code := ""
 				switch seq {
 				case "[D", "OD":
@@ -512,6 +531,7 @@ func (c *Console) input(ctx context.Context, prompt string, maxBytes int, secret
 					}
 					return candidate, nil
 				}
+				history = historyCursor{}
 				text = append(text, rune(b))
 				textBytes++
 				cursor = len(text)

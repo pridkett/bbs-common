@@ -241,7 +241,14 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 	var choiceRows []int
 	var artworkScreen *ansiScreen
 	var compact bool
+	var history historyCursor
 	pending, status, baseStatus := "", "", ""
+	commandFooter := func() string {
+		if c.submitted(pending) {
+			return "Command [" + pending + "]  Up/Down History  Enter Select  Backspace Edit"
+		}
+		return "Command [" + pending + "]  Backspace Edit  Enter Select"
+	}
 	invalidInput := false
 	configure := func(focus string) error {
 		o = source
@@ -560,7 +567,7 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 				footer = "Tab/Arrows Move  Click/Enter Select  Esc Redraw | " + h.Label
 			}
 			if pending != "" {
-				footer = "Command [" + pending + "]  Backspace Edit  Enter Select"
+				footer = commandFooter()
 			}
 			if status != "" {
 				footer = status + " | " + footer
@@ -615,7 +622,7 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 			footer = strings.Replace(footer, "Enter Select", "Letter Run  Enter Select", 1)
 		}
 		if pending != "" {
-			footer = "Command [" + pending + "]  Backspace Edit  Enter Select"
+			footer = commandFooter()
 		}
 		pages := (len(rows) + pageSize - 1) / pageSize
 		if pages > 1 {
@@ -739,12 +746,18 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 				}
 				continue
 			}
+			c.rememberCommand(pending)
+			history = historyCursor{}
 			key := pending
 			if key == "" {
 				key = o.Choices[selected].Key
 			}
 			if exact, _ := shortcutMatch(key, o.Shortcuts); !exact {
 				status = "Complete the command, or use arrows to select."
+				if c.submitted(pending) {
+					status = "Unknown command: " + pending
+					pending = ""
+				}
 				if err = cue(SoundError); err != nil {
 					return result, err
 				}
@@ -760,6 +773,7 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 			}
 			return SelectionResult{Key: key}, nil
 		case 8, 127:
+			history = historyCursor{}
 			invalidInput = false
 			if len(pending) > 0 {
 				pending = pending[:len(pending)-1]
@@ -870,6 +884,10 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 				}
 				continue
 			}
+			if command, ok := c.recallCommand(&history, pending, string(seq)); ok {
+				pending = command
+				break
+			}
 			switch string(seq) {
 			case "[Z":
 				move = "previous"
@@ -912,6 +930,7 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 			exact, longer := shortcutMatch(key, o.Shortcuts)
 			if c.submitted(key) {
 				if len(key) <= 17 {
+					history = historyCursor{}
 					pending = key
 				}
 				invalidInput = false
