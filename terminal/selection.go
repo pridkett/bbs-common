@@ -928,7 +928,8 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 			}
 			key := pending + string(b)
 			exact, longer := shortcutMatch(key, o.Shortcuts)
-			if c.submitted(key) {
+			immediate := o.Immediate && c.immediateShortcut(key, exact, longer)
+			if c.submitted(key) && !immediate {
 				if len(key) <= 17 {
 					history = historyCursor{}
 					pending = key
@@ -957,7 +958,8 @@ func (c *Console) Select(ctx context.Context, o SelectionOptions, alerts <-chan 
 					break
 				}
 			}
-			if o.Immediate && exact && !longer {
+			if immediate {
+				c.rememberCommand(key)
 				if handled, err := activate(key); err != nil {
 					return result, err
 				} else if handled {
