@@ -53,6 +53,10 @@ func Pump(ctx context.Context, r io.Reader) <-chan byte {
 }
 
 type Console struct {
+	// ImmediatePrefixKeys lets a single key after SubmitPrefix run without
+	// Enter in immediate menus when it matches exactly and no longer code
+	// shares that prefix. Longer commands and history recall still need Enter.
+	ImmediatePrefixKeys bool
 	// SubmitPrefix reserves a command prefix (such as "/") for editable
 	// shortcuts that require Enter, even in immediate menus. Up/Down recall
 	// submitted commands while editing this prefix. Empty by default.
@@ -72,6 +76,11 @@ type Console struct {
 
 func (c *Console) submitted(code string) bool {
 	return c.SubmitPrefix != "" && strings.HasPrefix(code, c.SubmitPrefix)
+}
+
+func (c *Console) immediateShortcut(code string, exact, longer bool) bool {
+	return exact && !longer && (!c.submitted(code) ||
+		c.ImmediatePrefixKeys && len(code) == len(c.SubmitPrefix)+1)
 }
 
 func (c *Console) canvasColors() ColorProfile {
@@ -525,7 +534,8 @@ func (c *Console) input(ctx context.Context, prompt string, maxBytes int, secret
 				} else if !exact && !longer {
 					continue
 				}
-				if exact && !longer && !c.submitted(candidate) {
+				if c.immediateShortcut(candidate, exact, longer) {
+					c.rememberCommand(candidate)
 					if err = c.Write(string(b) + "\r\n"); err != nil {
 						return "", err
 					}
