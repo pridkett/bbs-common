@@ -93,3 +93,30 @@ func TestHistoryChecksCurrentShortcuts(t *testing.T) {
 		t.Fatalf("got %q, %v, history %q", got, err, c.history)
 	}
 }
+
+func TestImmediatePrefixKeys(t *testing.T) {
+	keys := []string{"X", "/R", "/G", "/GO"}
+	for _, bar := range []bool{false, true} {
+		for _, tc := range []struct{ input, want string }{
+			{"/", ""}, {"/r", "/R"}, {"/g", ""}, {"/g\r", "/G"},
+			{"/go", ""}, {"/go\r", "/GO"}, {"/gx\rx", "X"}, {"/g\br", "/R"},
+		} {
+			c := Console{SubmitPrefix: "/", ImmediatePrefixKeys: true, Profile: Profile{Cols: 80, Rows: 25},
+				In: Pump(t.Context(), strings.NewReader(tc.input)), Out: io.Discard}
+			var got string
+			var err error
+			if bar {
+				result, e := c.Select(t.Context(), SelectionOptions{Immediate: true, Choices: []Choice{{Key: "X", Label: "Cancel"}}, Shortcuts: keys}, nil)
+				got, err = result.Key, e
+			} else {
+				got, err = c.Shortcut(t.Context(), "", keys, nil)
+			}
+			if got != tc.want || tc.want == "" && !errors.Is(err, io.EOF) || tc.want != "" && err != nil {
+				t.Errorf("bar=%v %q got %q, %v, want %q", bar, tc.input, got, err, tc.want)
+			}
+			if got == "/R" && (len(c.history) != 1 || c.history[0] != got) {
+				t.Errorf("bar=%v %q history %q", bar, tc.input, c.history)
+			}
+		}
+	}
+}
